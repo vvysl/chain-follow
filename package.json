@@ -3,14 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Solana wallet intelligence + new token discovery (personal bot)",
+  "description": "Wallet intelligence: Solana launch research + Telegram wallet alerts",
   "scripts": {
     "watch": "tsx src/index.ts",
     "typecheck": "tsc --noEmit",
     "stats": "tsx src/stats.ts",
     "score": "tsx src/score.ts",
     "backtest": "tsx src/backtest.ts",
-    "risk": "tsx src/risk-check.ts"
+    "risk": "tsx src/risk-check.ts",
+    "bot": "tsx src/bot/index.ts",
+    "bot:check": "tsx src/bot/check-parser.ts"
   },
   "dependencies": {
     "bs58": "^6.0.0",
