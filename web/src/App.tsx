@@ -51,7 +51,7 @@ export function App() {
   return (
     <div className="shell">
       <header className="top">
-        <a className="brand" href="#/feed"><span className="logo" />Wallet Intel</a>
+        <a className="brand" href="#/feed"><span className="logo" />Chain Follow</a>
         <nav>
           {PAGES.map((p) => (
             <a key={p.id} href={`#/${p.id}`} className={route.page === p.id ? "on" : ""}>{p.title}</a>

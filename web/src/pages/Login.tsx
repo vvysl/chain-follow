@@ -46,7 +46,7 @@ export function Login({ onDone }: { onDone: () => void }) {
   return (
     <div className="hero">
       <div className="logo big" />
-      <h1>Wallet Intel</h1>
+      <h1>Chain Follow</h1>
       <p className="lead">
         Следи за выбранными кошельками в Ethereum, Base и Arbitrum.
         Покупки и продажи — на сайте и в Telegram, с суммами и ссылками на транзакции.
