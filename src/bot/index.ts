@@ -20,8 +20,8 @@ const watchers = CHAINS.map((chain) => ({
     muted.get(chain.id)!.add(wallet);
     const owners = db.prepare("SELECT user_id, name FROM wallets WHERE address = ?").all(wallet) as { user_id: number; name: string }[];
     for (const o of owners) {
-      send(o.user_id, `⏸ <b>${esc(o.name)}</b> делает больше 30 операций в минуту в ${chain.name}. Похоже на биржу или контракт, ` +
-        `в этой сети слежку за ним остановил.`).catch((e) => console.error("[telegram]", e.message));
+      send(o.user_id, `⏸ <b>${esc(o.name)}</b> makes more than 30 transactions a minute on ${chain.name}. It looks like an exchange or a contract, ` +
+        `so I stopped following it on this network.`).catch((e) => console.error("[telegram]", e.message));
     }
   }),
 }));
@@ -61,7 +61,7 @@ for (;;) {
       if (u.message) {
         await onMessage(u.message, walletsChanged).catch(async (e) => {
           console.error("[bot] команда:", e.message);
-          await send(u.message.chat.id, "Что-то пошло не так, попробуй ещё раз через минуту.").catch(() => {});
+          await send(u.message.chat.id, "Something went wrong. Please try again in a minute.").catch(() => {});
         });
       }
     }

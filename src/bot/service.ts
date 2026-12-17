@@ -36,16 +36,16 @@ export const walletsVersion = () =>
 export const cleanName = (s: string) => s.replace(/[\p{C}\p{Z}]+/gu, " ").trim().slice(0, 40);
 
 export function addWallet(userId: number, raw: string, name: string): { ok: true; address: string; name: string; created: boolean } | Fail {
-  if (!ADDRESS.test(raw)) return fail("Нужен адрес, который начинается с 0x и содержит 40 символов.");
+  if (!ADDRESS.test(raw)) return fail("An address must start with 0x and have 40 characters after it.");
   const address = raw.toLowerCase();
   const mine = walletsOf(userId);
   const same = mine.find((w) => w.address === address);
   if (!same && mine.length >= botConfig.maxWallets) {
-    return fail(`Можно добавить до ${botConfig.maxWallets} кошельков. Удали ненужный.`);
+    return fail(`You can follow up to ${botConfig.maxWallets} wallets. Remove one first.`);
   }
   const title = cleanName(name) || same?.name || short(address);
   if (mine.some((w) => w.address !== address && w.name.toLowerCase() === title.toLowerCase())) {
-    return fail(`Имя «${title}» уже занято другим кошельком.`);
+    return fail(`The name “${title}” is already used by another wallet.`);
   }
   db.prepare(`INSERT INTO wallets VALUES (?, ?, ?, ?)
               ON CONFLICT(user_id, address) DO UPDATE SET name = excluded.name`).run(userId, address, title, Date.now());
@@ -55,21 +55,21 @@ export function addWallet(userId: number, raw: string, name: string): { ok: true
 
 export function renameWallet(userId: number, address: string, name: string) {
   const w = walletsOf(userId).find((x) => x.address === address.toLowerCase());
-  if (!w) return fail("Кошелёк не найден.");
+  if (!w) return fail("Wallet not found.");
   return addWallet(userId, w.address, cleanName(name) || short(w.address));
 }
 
 export function removeWallet(userId: number, key: string): { ok: true; name: string } | Fail {
   const k = key.trim().toLowerCase();
   const found = walletsOf(userId).find((w) => w.address === k || w.name.toLowerCase() === k);
-  if (!found) return fail("Не нашёл такой кошелёк.");
+  if (!found) return fail("I could not find that wallet.");
   db.prepare("DELETE FROM wallets WHERE user_id = ? AND address = ?").run(userId, found.address);
   bumpWallets();
   return { ok: true, name: found.name };
 }
 
 export function setMinUsd(userId: number, value: number): { ok: true; minUsd: number } | Fail {
-  if (!Number.isFinite(value) || value < 0 || value > 1e9) return fail("Нужно число от 0 до 1 000 000 000.");
+  if (!Number.isFinite(value) || value < 0 || value > 1e9) return fail("Enter a number from 0 to 1,000,000,000.");
   db.prepare("UPDATE users SET min_usd = ? WHERE id = ?").run(value, userId);
   return { ok: true, minUsd: value };
 }

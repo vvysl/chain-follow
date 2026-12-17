@@ -10,11 +10,11 @@ export const fmt = (n: number) => {
   const a = Math.abs(n);
   if (a >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
   if (a >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
-  if (a >= 1000) return Math.round(n).toLocaleString("ru-RU");
+  if (a >= 1000) return Math.round(n).toLocaleString("en-US");
   if (a >= 1) return String(Number(n.toFixed(2)));
   return a === 0 ? "0" : a < 1e-6 ? "<0.000001" : String(Number(n.toPrecision(3)));
 };
-export const fmtUsd = (n: number) => `$${n >= 1 || n === 0 ? Math.round(n).toLocaleString("ru-RU") : n.toFixed(2)}`;
+export const fmtUsd = (n: number) => `$${n >= 1 || n === 0 ? Math.round(n).toLocaleString("en-US") : n.toFixed(2)}`;
 
 export function tradeText(group: Trade[], walletName: string, now = Date.now()) {
   const t = group[0]!;
@@ -26,24 +26,24 @@ export function tradeText(group: Trade[], walletName: string, now = Date.now()) 
   const last = group.reduce((a, b) => (b.ts > a.ts ? b : a));
 
   const head = {
-    buy: `🟢 <b>${esc(walletName)}</b> купил <b>${esc(t.symbol)}</b>`,
-    sell: `🔴 <b>${esc(walletName)}</b> продал <b>${esc(t.symbol)}</b>`,
-    swap: `🔄 <b>${esc(walletName)}</b> обменял <b>${esc(t.quote_symbol)}</b> на <b>${esc(t.symbol)}</b>`,
+    buy: `🟢 <b>${esc(walletName)}</b> bought <b>${esc(t.symbol)}</b>`,
+    sell: `🔴 <b>${esc(walletName)}</b> sold <b>${esc(t.symbol)}</b>`,
+    swap: `🔄 <b>${esc(walletName)}</b> swapped <b>${esc(t.quote_symbol)}</b> for <b>${esc(t.symbol)}</b>`,
   }[t.side];
   const minutes = Math.round((now - last.ts) / 60_000);
   const details = [
     chain.name,
-    group.length > 1 ? `сделок: ${group.length}` : "",
-    minutes >= 5 ? `${minutes} мин назад` : "",
+    group.length > 1 ? `${group.length} trades` : "",
+    minutes >= 5 ? `${minutes} min ago` : "",
   ].filter(Boolean).join(" · ");
   const links = [
-    `<a href="${chain.explorer}/tx/${last.tx}">транзакция</a>`,
-    t.token === "native" ? "" : `<a href="${chain.explorer}/token/${t.token}">токен</a>`,
-    `<a href="${chain.explorer}/address/${t.wallet}">кошелёк</a>`,
+    `<a href="${chain.explorer}/tx/${last.tx}">transaction</a>`,
+    t.token === "native" ? "" : `<a href="${chain.explorer}/token/${t.token}">token</a>`,
+    `<a href="${chain.explorer}/address/${t.wallet}">wallet</a>`,
   ].filter(Boolean).join(" · ");
   return [
     head,
-    `${main} за ${quote}${usd === null ? " (сумму в $ оценить не могу)" : ` ≈ ${fmtUsd(usd)}`}`,
+    `${main} for ${quote}${usd === null ? " (cannot estimate the $ value)" : ` ≈ ${fmtUsd(usd)}`}`,
     details,
     links,
     t.token === "native" ? "" : `<code>${t.token}</code>`,
