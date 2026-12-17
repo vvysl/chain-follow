@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, type Me, type Trade, type Wallet } from "../api";
 import { ago, fmt, fmtUsd, fullDate, short } from "../format";
 
-const SIDE = { buy: ["Купил", "buy"], sell: ["Продал", "sell"], swap: ["Обмен", "swap"] } as const;
+const SIDE = { buy: ["Bought", "buy"], sell: ["Sold", "sell"], swap: ["Swapped", "swap"] } as const;
 
 export function Feed({ me }: { me: Me }) {
   const [trades, setTrades] = useState<Trade[] | null>(null);
@@ -43,37 +43,37 @@ export function Feed({ me }: { me: Me }) {
   return (
     <section>
       <div className="head">
-        <h2>Лента сделок</h2>
-        <span className="muted small">{updated ? `обновлено ${ago(updated)}, каждые 10 с` : ""}</span>
+        <h2>Trade feed</h2>
+        <span className="muted small">{updated ? `updated ${ago(updated)}, every 10 s` : ""}</span>
       </div>
       <div className="filters">
-        <select value={chain} onChange={(e) => setChain(e.target.value)} aria-label="Сеть">
-          <option value="">Все сети</option>
+        <select value={chain} onChange={(e) => setChain(e.target.value)} aria-label="Network">
+          <option value="">All networks</option>
           {me.chains.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
-        <select value={side} onChange={(e) => setSide(e.target.value)} aria-label="Действие">
-          <option value="">Все действия</option>
-          <option value="buy">Покупки</option>
-          <option value="sell">Продажи</option>
-          <option value="swap">Обмены</option>
+        <select value={side} onChange={(e) => setSide(e.target.value)} aria-label="Action">
+          <option value="">All actions</option>
+          <option value="buy">Buys</option>
+          <option value="sell">Sells</option>
+          <option value="swap">Swaps</option>
         </select>
-        <select value={wallet} onChange={(e) => setWallet(e.target.value)} aria-label="Кошелёк">
-          <option value="">Все кошельки</option>
+        <select value={wallet} onChange={(e) => setWallet(e.target.value)} aria-label="Wallet">
+          <option value="">All wallets</option>
           {wallets.map((w) => <option key={w.address} value={w.address}>{w.name}</option>)}
         </select>
-        <input type="number" min="0" inputMode="decimal" placeholder="от $" value={minUsd}
-          onChange={(e) => setMinUsd(e.target.value)} aria-label="Минимальная сумма в долларах" />
+        <input type="number" min="0" inputMode="decimal" placeholder="min $" value={minUsd}
+          onChange={(e) => setMinUsd(e.target.value)} aria-label="Minimum amount in dollars" />
       </div>
       {error && <p className="error">{error}</p>}
       {trades === null ? (
-        <p className="muted">Загрузка…</p>
+        <p className="muted">Loading…</p>
       ) : trades.length === 0 ? (
         <div className="card empty">
-          <p>Пока нет сделок.</p>
+          <p>No trades yet.</p>
           <p className="muted">
             {wallets.length === 0
-              ? <>Добавь кошельки на вкладке <a href="#/wallets">«Кошельки»</a>: сделки появятся здесь, как только они что-то купят или продадут.</>
-              : "Покажутся новые сделки добавленных кошельков. Старые, до добавления, не загружаются."}
+              ? <>Add wallets on the <a href="#/wallets">Wallets</a> tab. Their buys and sells will appear here as soon as they happen.</>
+              : "New trades of your wallets will show up here. Trades from before you added a wallet are not loaded."}
           </p>
         </div>
       ) : (
@@ -81,7 +81,7 @@ export function Feed({ me }: { me: Me }) {
           <div className="tablewrap">
             <table className="cards">
               <thead>
-                <tr><th>Время</th><th>Кошелёк</th><th>Действие</th><th>Токен</th><th className="num">Количество</th><th>Цена сделки</th><th className="num">$</th><th /></tr>
+                <tr><th>Time</th><th>Wallet</th><th>Action</th><th>Token</th><th className="num">Amount</th><th>Price</th><th className="num">$</th><th /></tr>
               </thead>
               <tbody>
                 {trades.map((t) => {
@@ -89,19 +89,19 @@ export function Feed({ me }: { me: Me }) {
                   const native = t.token === "native";
                   return (
                     <tr key={t.id}>
-                      <td data-label="Время" title={fullDate(t.ts)}>{ago(t.ts)}</td>
-                      <td data-label="Кошелёк"><span><b>{t.walletName}</b> <span className="chip">{chainName(t.chain)}</span></span></td>
-                      <td data-label="Действие"><span className={`badge ${cls}`}>{label}</span></td>
-                      <td data-label="Токен">
+                      <td data-label="Time" title={fullDate(t.ts)}>{ago(t.ts)}</td>
+                      <td data-label="Wallet"><span><b>{t.walletName}</b> <span className="chip">{chainName(t.chain)}</span></span></td>
+                      <td data-label="Action"><span className={`badge ${cls}`}>{label}</span></td>
+                      <td data-label="Token">
                         <span>
                           {native ? t.symbol : <a href={`#/token/${t.token}`} title={t.token}>{t.symbol}</a>}
                           {!native && <span className="muted small mono tokaddr"> {short(t.token)}</span>}
                         </span>
                       </td>
-                      <td data-label="Количество" className="num mono">{fmt(t.amount)}</td>
-                      <td data-label="Цена сделки" className="mono">{t.side === "swap" ? "за " : t.side === "sell" ? "получил " : "за "}{fmt(t.quoteAmount)} {t.quoteSymbol}</td>
+                      <td data-label="Amount" className="num mono">{fmt(t.amount)}</td>
+                      <td data-label="Price" className="mono">{t.side === "sell" ? "got " : "for "}{fmt(t.quoteAmount)} {t.quoteSymbol}</td>
                       <td data-label="$" className="num mono">{t.usd === null ? "—" : fmtUsd(t.usd)}</td>
-                      <td data-label="Транзакция"><a href={`${explorer(t.chain)}/tx/${t.tx}`} target="_blank" rel="noopener noreferrer" title="Открыть транзакцию">открыть ↗</a></td>
+                      <td data-label="Transaction"><a href={`${explorer(t.chain)}/tx/${t.tx}`} target="_blank" rel="noopener noreferrer" title="Open the transaction">open ↗</a></td>
                     </tr>
                   );
                 })}
@@ -109,7 +109,7 @@ export function Feed({ me }: { me: Me }) {
             </table>
           </div>
           {trades.length >= limit && limit < 500 && (
-            <button className="ghost more" onClick={() => setLimit(limit + 100)}>Показать ещё</button>
+            <button className="ghost more" onClick={() => setLimit(limit + 100)}>Show more</button>
           )}
         </>
       )}

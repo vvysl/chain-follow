@@ -8,5 +8,7 @@ export const webConfig = {
   publicUrl: process.env.WEB_PUBLIC_URL ?? "",
   // Включать только если перед сервером стоит свой прокси (Cloudflare, nginx): ему верим про адрес клиента.
   trustProxy: process.env.WEB_TRUST_PROXY === "1",
+  // Потолок числа анонимных посетителей, чтобы база не разрасталась от мусорных сессий.
+  maxVisitors: Number(process.env.WEB_MAX_VISITORS) || 5000,
   staticDir: process.env.WEB_STATIC_DIR ?? "web/dist",
 };

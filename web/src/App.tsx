@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, type Me } from "./api";
+import { useBrowserAlerts } from "./alerts";
+import { api, type Me } from "./api";
 import { Feed } from "./pages/Feed";
-import { Login } from "./pages/Login";
 import { Settings } from "./pages/Settings";
 import { TokenPage } from "./pages/Token";
 import { Wallets } from "./pages/Wallets";
 
 // Новые разделы добавляются в этот список: страница + пункт меню, остальное не трогаем.
 const PAGES = [
-  { id: "feed", title: "Лента" },
-  { id: "wallets", title: "Кошельки" },
-  { id: "token", title: "Токен" },
-  { id: "settings", title: "Настройки" },
+  { id: "feed", title: "Feed" },
+  { id: "wallets", title: "Wallets" },
+  { id: "token", title: "Token" },
+  { id: "settings", title: "Settings" },
 ] as const;
 type PageId = (typeof PAGES)[number]["id"];
 
@@ -21,15 +21,19 @@ function parseHash(): { page: PageId; arg: string } {
 }
 
 export function App() {
-  const [me, setMe] = useState<Me | null | undefined>(undefined); // undefined — ещё грузим, null — не вошёл
+  const [me, setMe] = useState<Me | null | undefined>(undefined); // undefined — ещё грузим, null — сервис недоступен
+  const [error, setError] = useState("");
   const [route, setRoute] = useState(parseHash);
+  const alerts = useBrowserAlerts();
 
+  // Первый же запрос выдаёт браузеру анонимную сессию: регистрации нет.
   const load = useCallback(async () => {
     try {
       setMe(await api<Me>("/api/me"));
+      setError("");
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) setMe(null);
-      else setMe(null);
+      setError((e as Error).message);
+      setMe(null);
     }
   }, []);
 
@@ -40,12 +44,21 @@ export function App() {
     return () => removeEventListener("hashchange", on);
   }, []);
 
-  if (me === undefined) return <div className="center muted">Загрузка…</div>;
-  if (me === null) return <Login onDone={load} />;
+  if (me === undefined) return <div className="center muted">Loading…</div>;
+  if (me === null) {
+    return (
+      <div className="hero">
+        <h1>Chain Follow</h1>
+        <p className="error">{error || "The service is unavailable."}</p>
+        <button className="btn" onClick={load}>Try again</button>
+      </div>
+    );
+  }
 
-  const logout = async () => {
-    await api("/api/logout", { method: "POST", body: {} }).catch(() => {});
-    setMe(null);
+  const reset = () => {
+    setMe(undefined);
+    location.hash = "#/feed";
+    void load();
   };
 
   return (
@@ -57,19 +70,15 @@ export function App() {
             <a key={p.id} href={`#/${p.id}`} className={route.page === p.id ? "on" : ""}>{p.title}</a>
           ))}
         </nav>
-        <button className="ghost" onClick={logout}>Выйти</button>
       </header>
-      {!me.botActive && (
-        <div className="banner">Бот заблокирован: уведомления в Telegram не приходят. Открой бота и нажми Start.</div>
-      )}
       <main>
         {route.page === "feed" && <Feed me={me} />}
         {route.page === "wallets" && <Wallets me={me} />}
         {route.page === "token" && <TokenPage key={route.arg} initial={route.arg} />}
-        {route.page === "settings" && <Settings me={me} onChange={load} />}
+        {route.page === "settings" && <Settings me={me} alerts={alerts} onReset={reset} />}
       </main>
       <footer>
-        Данные из блокчейна, а не советы. Решения и ответственность за сделки — на тебе.
+        Data from the blockchain, not financial advice. Decisions and their results are yours.
       </footer>
     </div>
   );

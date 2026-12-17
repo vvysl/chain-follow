@@ -7,9 +7,9 @@ import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { botConfig } from "../bot/config.js";
 import { CHAINS } from "../bot/chains.js";
-import { checkLogin, endSession, sessionUser, SESSION_TTL, startLogin } from "../bot/login.js";
+import { cleanupVisitors, createVisitor, deleteVisitor, renewSession, sessionUser, SESSION_TTL, visitorCount } from "../bot/sessions.js";
 import {
-  ADDRESS, addWallet, feedFor, getUser, lookupToken, removeWallet, renameWallet, setMinUsd, walletsOf, walletsWithStats,
+  ADDRESS, addWallet, feedFor, getUser, lookupToken, removeWallet, renameWallet, walletsOf, walletsWithStats,
 } from "../bot/service.js";
 import { tg } from "../bot/telegram.js";
 import { webConfig } from "./config.js";
@@ -47,14 +47,6 @@ function clientIp(c: Context): string {
   }
 }
 
-function describeBrowser(ua: string): string {
-  const browser = /Edg\//.test(ua) ? "Edge" : /OPR\//.test(ua) ? "Opera" : /Firefox\//.test(ua) ? "Firefox"
-    : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "браузер";
-  const os = /Windows/.test(ua) ? "Windows" : /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) ? "iOS"
-    : /Mac OS X/.test(ua) ? "macOS" : /Linux/.test(ua) ? "Linux" : "неизвестная система";
-  return `${browser}, ${os}`;
-}
-
 // Запросы, меняющие данные, принимаем только со страниц самого сайта.
 app.use("/api/*", async (c, next) => {
   if (c.req.method !== "GET" && c.req.method !== "HEAD") {
@@ -62,11 +54,11 @@ app.use("/api/*", async (c, next) => {
     let host = "";
     try { host = origin ? new URL(origin).host : ""; } catch { /* неверный заголовок */ }
     const own = webConfig.publicUrl ? new URL(webConfig.publicUrl).host : c.req.header("host");
-    if (!host || host !== own) return error(c, "Запрос с чужого сайта.", 403);
+    if (!host || host !== own) return error(c, "Request from another site.", 403);
   }
   await next();
 });
-app.use("/api/*", bodyLimit({ maxSize: 10_000, onError: (c) => error(c, "Слишком большой запрос.", 400) }));
+app.use("/api/*", bodyLimit({ maxSize: 10_000, onError: (c) => error(c, "Request too large.", 400) }));
 
 async function body(c: Context): Promise<Record<string, unknown>> {
   const b = await c.req.json().catch(() => null);
@@ -74,7 +66,8 @@ async function body(c: Context): Promise<Record<string, unknown>> {
 }
 const text = (v: unknown, max = 200) => (typeof v === "string" ? v.slice(0, max) : "");
 
-// ---------- вход ----------
+// ---------- сессия посетителя ----------
+// Регистрации нет: при первом заходе браузер получает анонимную сессию, список кошельков привязан к ней.
 let botName: string | undefined;
 async function botUsername(): Promise<string | undefined> {
   if (botName || !botConfig.token) return botName;
@@ -86,40 +79,24 @@ async function botUsername(): Promise<string | undefined> {
   return botName;
 }
 
-app.post("/api/auth/start", async (c) => {
-  if (!allow(`start:${clientIp(c)}`, 10, 60_000)) return error(c, "Слишком много попыток, подожди минуту.", 429);
-  const bot = await botUsername();
-  if (!bot) return error(c, "Бот не настроен: в .env нет BOT_TOKEN или Telegram недоступен.", 503);
-  const token = startLogin({ browser: describeBrowser(c.req.header("user-agent") ?? ""), ip: clientIp(c), at: Date.now() });
-  return json(c, { token, url: `https://t.me/${bot}?start=login_${token}`, bot });
-});
+const setSessionCookie = (c: Context, id: string) =>
+  setCookie(c, COOKIE, id, { httpOnly: true, sameSite: "Lax", secure, path: "/", maxAge: Math.floor(SESSION_TTL / 1000) });
 
-app.post("/api/auth/poll", async (c) => {
-  if (!allow(`poll:${clientIp(c)}`, 90, 60_000)) return error(c, "Слишком много запросов.", 429);
-  const token = text((await body(c)).token, 64);
-  if (!/^[0-9a-f]{32}$/.test(token)) return error(c, "Неверный код.");
-  const r = checkLogin(token);
-  if (r.status !== "ok") return json(c, { status: r.status });
-  setCookie(c, COOKIE, r.sessionId, {
-    httpOnly: true, sameSite: "Lax", secure, path: "/", maxAge: Math.floor(SESSION_TTL / 1000),
-  });
-  return json(c, { status: "ok" });
-});
-
-app.post("/api/logout", (c) => {
-  const id = getCookie(c, COOKIE);
-  if (id) endSession(id);
-  deleteCookie(c, COOKIE, { path: "/" });
-  return json(c, { ok: true });
-});
-
-// ---------- всё, что требует входа ----------
 app.use("/api/*", async (c, next) => {
-  if (c.req.path.startsWith("/api/auth/") || c.req.path === "/api/health" || c.req.path === "/api/logout") return next();
+  if (c.req.path === "/api/health") return next();
   const id = getCookie(c, COOKIE);
   const userId = id ? sessionUser(id) : null;
-  if (userId === null) return error(c, "Нужно войти.", 401);
-  c.set("userId", userId);
+  if (userId !== null) {
+    c.set("userId", userId);
+    return next();
+  }
+  // Новую сессию выдаём только на /api/me, остальным запросам нужна уже готовая.
+  if (c.req.path !== "/api/me") return error(c, "Session expired. Reload the page.", 401);
+  if (!allow(`new:${clientIp(c)}`, 10, 3_600_000)) return error(c, "Too many new sessions from your network. Try again later.", 429);
+  if (visitorCount() >= webConfig.maxVisitors) return error(c, "The service is full right now. Try again later.", 503);
+  const v = createVisitor();
+  setSessionCookie(c, v.sessionId);
+  c.set("userId", v.userId);
   await next();
 });
 
@@ -127,18 +104,19 @@ app.get("/api/health", (c) => json(c, { ok: true }));
 
 app.get("/api/me", async (c) => {
   const user = getUser(c.get("userId"));
-  if (!user) return error(c, "Нужно войти.", 401);
+  if (!user) return error(c, "Session expired. Reload the page.", 401);
+  const id = getCookie(c, COOKIE);
+  if (id) { renewSession(id); setSessionCookie(c, id); }
   return json(c, {
-    id: user.id, minUsd: user.min_usd, botActive: Boolean(user.active),
     maxWallets: botConfig.maxWallets, bot: await botUsername() ?? null,
     chains: CHAINS.map((x) => ({ id: x.id, name: x.name, explorer: x.explorer })),
   });
 });
 
-app.put("/api/settings", async (c) => {
-  const b = await body(c);
-  const r = setMinUsd(c.get("userId"), Number(b.minUsd));
-  return r.ok ? json(c, r) : error(c, r.error);
+app.delete("/api/me", (c) => {
+  deleteVisitor(c.get("userId"));
+  deleteCookie(c, COOKIE, { path: "/" });
+  return json(c, { ok: true });
 });
 
 const mutate = (c: Context<Env>) => allow(`mut:${c.get("userId")}`, 60, 60_000);
@@ -146,20 +124,20 @@ const mutate = (c: Context<Env>) => allow(`mut:${c.get("userId")}`, 60, 60_000);
 app.get("/api/wallets", (c) => json(c, { wallets: walletsWithStats(c.get("userId")) }));
 
 app.post("/api/wallets", async (c) => {
-  if (!mutate(c)) return error(c, "Слишком часто, подожди минуту.", 429);
+  if (!mutate(c)) return error(c, "Too fast, wait a minute.", 429);
   const b = await body(c);
   const r = addWallet(c.get("userId"), text(b.address, 100).trim(), text(b.name, 100));
   return r.ok ? json(c, r) : error(c, r.error);
 });
 
 app.patch("/api/wallets/:address", async (c) => {
-  if (!mutate(c)) return error(c, "Слишком часто, подожди минуту.", 429);
+  if (!mutate(c)) return error(c, "Too fast, wait a minute.", 429);
   const r = renameWallet(c.get("userId"), c.req.param("address"), text((await body(c)).name, 100));
   return r.ok ? json(c, r) : error(c, r.error, 404);
 });
 
 app.delete("/api/wallets/:address", (c) => {
-  if (!mutate(c)) return error(c, "Слишком часто, подожди минуту.", 429);
+  if (!mutate(c)) return error(c, "Too fast, wait a minute.", 429);
   const r = removeWallet(c.get("userId"), c.req.param("address"));
   return r.ok ? json(c, r) : error(c, r.error, 404);
 });
@@ -177,11 +155,11 @@ const lookups = new Map<string, { at: number; value: unknown }>();
 app.get("/api/token/:address", async (c) => {
   const userId = c.get("userId");
   const address = c.req.param("address").trim();
-  if (!ADDRESS.test(address)) return error(c, "Нужен адрес токена: 0x и 40 символов.");
+  if (!ADDRESS.test(address)) return error(c, "A token address starts with 0x and has 40 more characters.");
   const key = `${userId}:${address.toLowerCase()}`;
   const cached = lookups.get(key);
   if (cached && Date.now() - cached.at < 20_000) return json(c, cached.value as object);
-  if (!allow(`lookup:${userId}`, 12, 60_000)) return error(c, "Слишком много проверок, подожди минуту.", 429);
+  if (!allow(`lookup:${userId}`, 12, 60_000)) return error(c, "Too many lookups, wait a minute.", 429);
   const mine = walletsOf(userId);
   const r = await lookupToken(address, mine);
   const value = { ...r, wallets: mine.length };
@@ -190,7 +168,7 @@ app.get("/api/token/:address", async (c) => {
   return json(c, value);
 });
 
-app.all("/api/*", (c) => error(c, "Нет такого адреса.", 404));
+app.all("/api/*", (c) => error(c, "Not found.", 404));
 
 // ---------- интерфейс ----------
 app.use("*", serveStatic({ root: webConfig.staticDir }));
@@ -198,10 +176,12 @@ app.get("*", serveStatic({ path: `${webConfig.staticDir}/index.html` }));
 
 app.onError((e, c) => {
   console.error("[web]", c.req.method, c.req.path, e);
-  return error(c, "Внутренняя ошибка, попробуй ещё раз.", 500);
+  return error(c, "Something went wrong. Please try again.", 500);
 });
 
+cleanupVisitors();
+setInterval(cleanupVisitors, 3_600_000);
+
 serve({ fetch: app.fetch, port: webConfig.port, hostname: webConfig.host }, (i) => {
-  console.log(`[web] http://${webConfig.host === "0.0.0.0" ? "localhost" : webConfig.host}:${i.port}` +
-    (botConfig.token ? "" : " — нет BOT_TOKEN, вход не заработает"));
+  console.log(`[web] http://${webConfig.host === "0.0.0.0" ? "localhost" : webConfig.host}:${i.port}`);
 });

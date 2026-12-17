@@ -14,15 +14,15 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
       credentials: "same-origin",
     });
   } catch {
-    throw new ApiError(0, "Нет связи с сервером.");
+    throw new ApiError(0, "Cannot reach the server.");
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, (data as { error?: string }).error ?? "Что-то пошло не так.");
+  if (!res.ok) throw new ApiError(res.status, (data as { error?: string }).error ?? "Something went wrong.");
   return data as T;
 }
 
 export type Chain = { id: string; name: string; explorer: string };
-export type Me = { id: number; minUsd: number; botActive: boolean; maxWallets: number; bot: string | null; chains: Chain[] };
+export type Me = { maxWallets: number; bot: string | null; chains: Chain[] };
 export type Wallet = { address: string; name: string; added_at: number; trades: number; lastTs: number | null };
 export type Trade = {
   id: number; chain: string; tx: string; wallet: string; walletName: string; side: "buy" | "sell" | "swap";

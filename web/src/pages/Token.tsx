@@ -32,37 +32,37 @@ export function TokenPage({ initial }: { initial: string }) {
 
   return (
     <section>
-      <div className="head"><h2>Проверка токена</h2></div>
-      <p className="muted">Вставь адрес токена: покажу, кто из твоих кошельков его держит, покупал или продавал. Ищем сразу во всех сетях.</p>
+      <div className="head"><h2>Token check</h2></div>
+      <p className="muted">Paste a token address to see which of your wallets hold it, bought it or sold it. We search all networks at once.</p>
       <form className="card form" onSubmit={submit}>
-        <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Адрес токена 0x…" spellCheck={false}
-          className="mono" required aria-label="Адрес токена" />
-        <button className="btn" type="submit" disabled={busy}>{busy ? "Проверяю…" : "Проверить"}</button>
+        <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Token address 0x…" spellCheck={false}
+          className="mono" required aria-label="Token address" />
+        <button className="btn" type="submit" disabled={busy}>{busy ? "Checking…" : "Check"}</button>
       </form>
       {error && <p className="error">{error}</p>}
       {result && result.found.length === 0 && (
         <div className="card empty">
-          <p>{result.unavailable.length ? "Не удалось проверить адрес." : "Это не токен."}</p>
-          {result.unavailable.length > 0 && <p className="muted">Не ответила сеть: {result.unavailable.join(", ")}. Попробуй позже.</p>}
+          <p>{result.unavailable.length ? "Could not check this address." : "This is not a token."}</p>
+          {result.unavailable.length > 0 && <p className="muted">Network did not respond: {result.unavailable.join(", ")}. Try again later.</p>}
         </div>
       )}
       {result && result.found.length > 0 && result.wallets === 0 && (
-        <p className="muted">У тебя пока нет кошельков: добавь их на вкладке <a href="#/wallets">«Кошельки»</a>.</p>
+        <p className="muted">You have no wallets yet. Add some on the <a href="#/wallets">Wallets</a> tab.</p>
       )}
       {result?.found.map((t) => (
         <div className="card token" key={t.chain}>
-          <h3>{t.symbol} <span className="chip">{t.chainName}</span> <a href={t.explorerUrl} target="_blank" rel="noopener noreferrer">обозреватель ↗</a></h3>
+          <h3>{t.symbol} <span className="chip">{t.chainName}</span> <a href={t.explorerUrl} target="_blank" rel="noopener noreferrer">explorer ↗</a></h3>
           {t.holders.length === 0 ? (
-            <p className="muted">Никто из твоих кошельков его не держит, сделок я не видел.</p>
+            <p className="muted">None of your wallets hold it and I have seen no trades.</p>
           ) : (
             <div className="tablewrap">
               <table>
-                <thead><tr><th>Кошелёк</th><th className="num">Держит</th><th className="num">Купил</th><th className="num">Продал</th></tr></thead>
+                <thead><tr><th>Wallet</th><th className="num">Holds</th><th className="num">Bought</th><th className="num">Sold</th></tr></thead>
                 <tbody>
                   {t.holders.map((h) => (
                     <tr key={h.address}>
                       <td><b>{h.name}</b></td>
-                      <td className="num mono">{h.held === null ? "неизвестно" : fmt(h.held)}</td>
+                      <td className="num mono">{h.held === null ? "unknown" : fmt(h.held)}</td>
                       <td className="num mono">{h.bought ? <>{fmt(h.bought)}{h.boughtUsd ? <span className="muted"> ({fmtUsd(h.boughtUsd)})</span> : null}</> : "—"}</td>
                       <td className="num mono">{h.sold ? <>{fmt(h.sold)}{h.soldUsd ? <span className="muted"> ({fmtUsd(h.soldUsd)})</span> : null}</> : "—"}</td>
                     </tr>
@@ -71,13 +71,13 @@ export function TokenPage({ initial }: { initial: string }) {
               </table>
             </div>
           )}
-          {t.holders.length > 0 && t.quiet > 0 && <p className="muted small">Остальные {t.quiet}: ничего.</p>}
-          {t.unknown > 0 && <p className="muted small">Баланс не удалось узнать у кошельков: {t.unknown}.</p>}
-          <p className="muted small">Сделки — только с момента, как я начал следить за кошельком.</p>
+          {t.holders.length > 0 && t.quiet > 0 && <p className="muted small">The other {t.quiet}: nothing.</p>}
+          {t.unknown > 0 && <p className="muted small">Could not read the balance of {t.unknown} wallet(s).</p>}
+          <p className="muted small">Trades count only from the moment we started following the wallet.</p>
         </div>
       ))}
       {result && result.found.length > 0 && result.unavailable.length > 0 && (
-        <p className="muted small">Не ответила сеть: {result.unavailable.join(", ")}. Попробуй позже.</p>
+        <p className="muted small">Network did not respond: {result.unavailable.join(", ")}. Try again later.</p>
       )}
     </section>
   );

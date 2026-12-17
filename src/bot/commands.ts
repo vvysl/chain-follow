@@ -2,7 +2,6 @@
 import { CHAINS } from "./chains.js";
 import { botConfig } from "./config.js";
 import { db } from "./db.js";
-import { decideLogin, pendingLogin } from "./login.js";
 import { fmt, fmtUsd } from "./notify.js";
 import { ADDRESS, addWallet, ensureUser, isAllowed, lookupToken, removeWallet, setMinUsd, walletsOf, type TokenFact, type User } from "./service.js";
 import { esc, send, tg } from "./telegram.js";
@@ -42,7 +41,6 @@ export async function onMessage(msg: any, walletsChanged: () => void) {
   const command = head.toLowerCase().replace(/@.*$/, "");
   const arg = rest.join(" ");
 
-  if (command === "/start" && /^login_[0-9a-f]{32}$/.test(arg)) return offerLogin(id, arg.slice(6));
   if (command === "/start" || command === "/help") return void (await send(id, HELP));
   if (command === "/add") return add(user, rest[0] ?? "", rest.slice(1).join(" "), walletsChanged);
   if (command === "/list") return listWallets(user);
@@ -50,35 +48,6 @@ export async function onMessage(msg: any, walletsChanged: () => void) {
   if (command === "/min") return setMin(user, arg);
   if (ADDRESS.test(head)) return lookUp(user, head.toLowerCase());
   await send(id, "I did not get that. Send a token address or see /help");
-}
-
-// ---- вход на сайт ----
-async function offerLogin(chat: number, token: string) {
-  const p = pendingLogin(token);
-  if (!p) return void (await send(chat, "This sign-in link has expired. Start again on the website."));
-  const short = p.hash.slice(0, 24);
-  await send(chat,
-    `🔐 <b>Website sign-in</b>\nBrowser: ${esc(p.info.browser)}\nIP address: ${esc(p.info.ip)}\n\n` +
-    `Confirm only if you just pressed “Sign in” on the website yourself. If not, decline and do not share this link with anyone.`,
-    { reply_markup: { inline_keyboard: [[
-      { text: "✅ Sign in", callback_data: `lg:ok:${short}` },
-      { text: "🚫 Not me", callback_data: `lg:no:${short}` },
-    ]] } });
-}
-
-export async function onCallback(q: any) {
-  const [kind, action, prefix = ""] = String(q.data ?? "").split(":");
-  const chat = q.message?.chat?.id as number | undefined;
-  if (kind !== "lg" || !chat || q.from?.id !== chat || !isAllowed(chat)) {
-    return void (await tg("answerCallbackQuery", { callback_query_id: q.id }).catch(() => {}));
-  }
-  const ok = action === "ok";
-  const done = decideLogin(prefix, chat, ok);
-  await tg("answerCallbackQuery", { callback_query_id: q.id, text: done ? (ok ? "Done" : "Declined") : "Link expired" }).catch(() => {});
-  await tg("editMessageText", {
-    chat_id: chat, message_id: q.message.message_id,
-    text: !done ? "This sign-in link has expired." : ok ? "✅ Signed in. Go back to the website." : "🚫 Sign-in declined.",
-  }).catch(() => {});
 }
 
 // ---- кошельки и настройки ----

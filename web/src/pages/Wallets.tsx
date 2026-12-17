@@ -45,7 +45,7 @@ export function Wallets({ me }: { me: Me }) {
   };
 
   const remove = async (w: Wallet) => {
-    if (!confirm(`Перестать следить за «${w.name}»?`)) return;
+    if (!confirm(`Stop following “${w.name}”?`)) return;
     try {
       await api(`/api/wallets/${w.address}`, { method: "DELETE" });
       await load();
@@ -63,41 +63,41 @@ export function Wallets({ me }: { me: Me }) {
   return (
     <section>
       <div className="head">
-        <h2>Мои кошельки</h2>
-        <span className="muted small">{wallets ? `${wallets.length} из ${me.maxWallets}` : ""}</span>
+        <h2>My wallets</h2>
+        <span className="muted small">{wallets ? `${wallets.length} of ${me.maxWallets}` : ""}</span>
       </div>
       <form className="card form" onSubmit={add}>
-        <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Адрес кошелька 0x…" spellCheck={false}
-          className="mono" required aria-label="Адрес кошелька" />
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Имя (необязательно)" maxLength={40} aria-label="Имя" />
-        <button className="btn" type="submit">Добавить</button>
+        <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Wallet address 0x…" spellCheck={false}
+          className="mono" required aria-label="Wallet address" />
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name (optional)" maxLength={40} aria-label="Name" />
+        <button className="btn" type="submit">Add</button>
       </form>
-      <p className="muted small">Следим в Ethereum, Base и Arbitrum сразу. Один адрес работает во всех трёх сетях.</p>
+      <p className="muted small">We watch Ethereum, Base and Arbitrum at once. One address works on all three networks. Your list is saved in this browser.</p>
       {error && <p className="error">{error}</p>}
       {wallets === null ? (
-        <p className="muted">Загрузка…</p>
+        <p className="muted">Loading…</p>
       ) : wallets.length === 0 ? (
-        <div className="card empty"><p>Кошельков пока нет.</p><p className="muted">Вставь адрес выше. Сделки покажутся в ленте и придут в Telegram.</p></div>
+        <div className="card empty"><p>No wallets yet.</p><p className="muted">Paste an address above. Its trades will show up in the feed.</p></div>
       ) : (
         <div className="tablewrap">
           <table className="cards">
-            <thead><tr><th>Имя</th><th>Адрес</th><th className="num">Сделок</th><th>Последняя</th><th /></tr></thead>
+            <thead><tr><th>Name</th><th>Address</th><th className="num">Trades</th><th>Last trade</th><th /></tr></thead>
             <tbody>
               {wallets.map((w) => (
                 <tr key={w.address}>
-                  <td data-label="Имя">
+                  <td data-label="Name">
                     {editing === w.address ? (
                       <input autoFocus value={draft} maxLength={40} onChange={(e) => setDraft(e.target.value)}
                         onBlur={() => rename(w)} onKeyDown={(e) => { if (e.key === "Enter") void rename(w); if (e.key === "Escape") setEditing(null); }}
-                        aria-label="Новое имя" />
+                        aria-label="New name" />
                     ) : (
-                      <button className="link" onClick={() => { setEditing(w.address); setDraft(w.name); }} title="Переименовать">{w.name}</button>
+                      <button className="link" onClick={() => { setEditing(w.address); setDraft(w.name); }} title="Rename">{w.name}</button>
                     )}
                   </td>
-                  <td data-label="Адрес" className="mono" title={w.address}>{short(w.address)} <button className="link" onClick={() => copy(w.address)}>{copied === w.address ? "скопировано" : "копировать"}</button></td>
-                  <td data-label="Сделок" className="num">{w.trades}</td>
-                  <td data-label="Последняя" title={w.lastTs ? fullDate(w.lastTs) : ""}>{w.lastTs ? ago(w.lastTs) : "—"}</td>
-                  <td className="right actions"><button className="ghost danger" onClick={() => remove(w)}>Удалить</button></td>
+                  <td data-label="Address" className="mono" title={w.address}>{short(w.address)} <button className="link" onClick={() => copy(w.address)}>{copied === w.address ? "copied" : "copy"}</button></td>
+                  <td data-label="Trades" className="num">{w.trades}</td>
+                  <td data-label="Last trade" title={w.lastTs ? fullDate(w.lastTs) : ""}>{w.lastTs ? ago(w.lastTs) : "—"}</td>
+                  <td className="right actions"><button className="ghost danger" onClick={() => remove(w)}>Remove</button></td>
                 </tr>
               ))}
             </tbody>

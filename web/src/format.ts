@@ -11,9 +11,9 @@ export const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 export function ago(ts: number, now = Date.now()) {
   const s = Math.max(0, Math.round((now - ts) / 1000));
-  if (s < 60) return "только что";
-  if (s < 3600) return `${Math.floor(s / 60)} мин назад`;
-  if (s < 86_400) return `${Math.floor(s / 3600)} ч назад`;
-  return `${Math.floor(s / 86_400)} дн назад`;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86_400) return `${Math.floor(s / 3600)} h ago`;
+  return `${Math.floor(s / 86_400)} d ago`;
 }
 export const fullDate = (ts: number) => new Date(ts).toLocaleString("en-US");

@@ -54,15 +54,9 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS cursors (chain TEXT PRIMARY KEY, block INTEGER NOT NULL, at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
-  -- вход на сайт через бота: одноразовый код → подтверждение в Telegram → сессия.
-  -- Секреты хранятся только в виде хешей.
-  CREATE TABLE IF NOT EXISTS login_tokens (
-    hash       TEXT PRIMARY KEY,
-    created_at INTEGER NOT NULL,
-    status     TEXT NOT NULL DEFAULT 'new',   -- new | confirmed | denied
-    user_id    INTEGER,
-    info       TEXT NOT NULL DEFAULT ''       -- браузер и адрес, откуда начат вход (показываем в Telegram)
-  );
+  -- старая таблица входа через Telegram больше не нужна
+  DROP TABLE IF EXISTS login_tokens;
+  -- сессии посетителей сайта (хеш секрета)
   CREATE TABLE IF NOT EXISTS sessions (
     hash       TEXT PRIMARY KEY,
     user_id    INTEGER NOT NULL,
@@ -84,7 +78,7 @@ const putTrade = db.prepare(`
 const putOutbox = db.prepare(`
   INSERT OR IGNORE INTO outbox (user_id, trade_id, queued_at)
   SELECT w.user_id, ?, ? FROM wallets w JOIN users u ON u.id = w.user_id
-  WHERE w.address = ? AND u.active = 1 AND w.added_at <= ?`);
+  WHERE w.address = ? AND u.active = 1 AND w.user_id > 0 AND w.added_at <= ?`); // посетителям сайта в Telegram не пишем
 
 // Сделка и очередь её уведомлений пишутся вместе: перезапуск ничего не теряет и не дублирует.
 export function saveTrade(t: Trade) {
