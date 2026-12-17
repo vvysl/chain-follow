@@ -53,6 +53,22 @@ db.exec(`
   );
   CREATE TABLE IF NOT EXISTS cursors (chain TEXT PRIMARY KEY, block INTEGER NOT NULL, at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+  -- вход на сайт через бота: одноразовый код → подтверждение в Telegram → сессия.
+  -- Секреты хранятся только в виде хешей.
+  CREATE TABLE IF NOT EXISTS login_tokens (
+    hash       TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL,
+    status     TEXT NOT NULL DEFAULT 'new',   -- new | confirmed | denied
+    user_id    INTEGER,
+    info       TEXT NOT NULL DEFAULT ''       -- браузер и адрес, откуда начат вход (показываем в Telegram)
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+    hash       TEXT PRIMARY KEY,
+    user_id    INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
 `);
 
 export type Trade = {

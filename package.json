@@ -6,24 +6,35 @@
   "description": "Wallet intelligence: Solana launch research + Telegram wallet alerts",
   "scripts": {
     "watch": "tsx src/index.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p web",
     "stats": "tsx src/stats.ts",
     "score": "tsx src/score.ts",
     "backtest": "tsx src/backtest.ts",
     "risk": "tsx src/risk-check.ts",
     "bot": "tsx src/bot/index.ts",
-    "bot:check": "tsx src/bot/check-parser.ts"
+    "bot:check": "tsx src/bot/check-parser.ts",
+    "web": "tsx src/web/server.ts",
+    "web:build": "vite build --config web/vite.config.ts",
+    "web:dev": "vite --config web/vite.config.ts"
   },
   "dependencies": {
+    "@hono/node-server": "^2.1.13",
     "bs58": "^6.0.0",
     "dotenv": "^16.4.5",
+    "hono": "^5.0.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "ws": "^8.18.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "@types/ws": "^8.5.12",
+    "@vitejs/plugin-react": "^6.3.1",
     "tsx": "^4.19.0",
-    "typescript": "^5.6.0"
+    "typescript": "^5.6.0",
+    "vite": "^8.4.4"
   },
   "engines": {
     "node": ">=22.5"
