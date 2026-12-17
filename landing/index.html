@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b0e14" />
+    <title>Chain Follow: follow the wallets that matter</title>
+    <meta name="description" content="Pick the wallets you want to watch and get an alert in Telegram when they buy or sell on Ethereum, Base or Arbitrum. Facts from the blockchain, not advice." />
+    <meta property="og:title" content="Chain Follow: follow the wallets that matter" />
+    <meta property="og:description" content="Get Telegram alerts when the wallets you follow buy or sell on Ethereum, Base and Arbitrum." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="#top"><span class="logo" aria-hidden="true"></span>Chain Follow</a>
+      <nav aria-label="Main">
+        <a href="#how">How it works</a>
+        <a href="#faq">FAQ</a>
+        <a class="btn small" href="https://t.me/YOUR_BOT_USERNAME">Open in Telegram</a>
+      </nav>
+    </header>
+
+    <main id="top">
+      <section class="hero">
+        <p class="eyebrow">Ethereum · Base · Arbitrum</p>
+        <h1>Follow the wallets that matter.</h1>
+        <p class="lead">
+          Add the wallets you want to watch. When one of them buys or sells, you get a message in Telegram
+          with the token, the amount and a link to the transaction.
+        </p>
+        <div class="cta">
+          <a class="btn big" href="https://t.me/YOUR_BOT_USERNAME">Open the Telegram bot</a>
+          <span class="muted">Free while in early access. No sign-up, no wallet connection.</span>
+        </div>
+
+        <figure class="alert" aria-label="Example alert">
+          <figcaption>Example alert</figcaption>
+          <div class="msg">
+            <p><span class="dot buy"></span><b>Whale 1</b> bought <b>PEPE</b></p>
+            <p class="mono">1.2M PEPE for 0.2 ETH ≈ $640</p>
+            <p class="muted">Base · 2 min ago</p>
+            <p class="links">transaction · token · wallet</p>
+          </div>
+        </figure>
+      </section>
+
+      <section id="how" class="block">
+        <h2>How it works</h2>
+        <ol class="steps">
+          <li>
+            <h3>Add a wallet</h3>
+            <p>Send the bot an address with <code>/add 0x… Name</code>. One address is watched on all three networks.</p>
+          </li>
+          <li>
+            <h3>Get alerts</h3>
+            <p>Every buy and sell arrives with the amount, a dollar estimate and links. A run of similar trades comes as one message.</p>
+          </li>
+          <li>
+            <h3>Check a token</h3>
+            <p>Paste a token address to see which of your wallets hold it, and what they bought or sold.</p>
+          </li>
+        </ol>
+      </section>
+
+      <section class="block">
+        <h2>Built for traders who follow others</h2>
+        <ul class="features">
+          <li><b>Your own list.</b> You choose the wallets. Nothing is shown from wallets you did not add.</li>
+          <li><b>Real swaps only.</b> A trade is read from the whole transaction. Plain transfers, deposits and liquidity moves are not shown as trades.</li>
+          <li><b>Your threshold.</b> Set a minimum size with <code>/min</code> and skip the small stuff.</li>
+          <li><b>Public data only.</b> We never ask for keys or a seed phrase, and we cannot trade for you.</li>
+        </ul>
+      </section>
+
+      <section id="faq" class="block">
+        <h2>FAQ</h2>
+        <details>
+          <summary>Is this financial advice?</summary>
+          <p>No. Chain Follow shows what wallets did on-chain. Whether to act on it, and the result, is up to you.</p>
+        </details>
+        <details>
+          <summary>Which networks are supported?</summary>
+          <p>Ethereum, Base and Arbitrum today. More networks are planned.</p>
+        </details>
+        <details>
+          <summary>Does it cost anything?</summary>
+          <p>It is free during early access. Paid plans with more features may come later.</p>
+        </details>
+        <details>
+          <summary>Do I need to connect my wallet or sign up?</summary>
+          <p>No. Open the bot in Telegram and send an address. Accounts on the website will come later.</p>
+        </details>
+        <details>
+          <summary>How fast are the alerts?</summary>
+          <p>Trades are picked up from the network as they happen and usually arrive within seconds. Delays are possible when a network node is slow. Alerts show what already happened and are not a signal to copy a trade.</p>
+        </details>
+      </section>
+
+      <section class="block final">
+        <h2>Try it in a minute</h2>
+        <a class="btn big" href="https://t.me/YOUR_BOT_USERNAME">Open the Telegram bot</a>
+      </section>
+    </main>
+
+    <footer>
+      <p>© 2026 Chain Follow. Information only, not investment advice. Past activity of a wallet does not predict its future results.</p>
+    </footer>
+  </body>
+</html>
