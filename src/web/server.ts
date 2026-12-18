@@ -11,6 +11,7 @@ import { cleanupVisitors, createVisitor, deleteVisitor, renewSession, sessionUse
 import {
   ADDRESS, addWallet, explore, feedFor, getUser, syncCurated, lookupToken, removeWallet, renameWallet, walletsOf, walletsWithStats,
 } from "../bot/service.js";
+import { checkIdea, searchTokens } from "../bot/idea.js";
 import { tg } from "../bot/telegram.js";
 import { webConfig } from "./config.js";
 import { allow } from "./limit.js";
@@ -170,6 +171,28 @@ app.get("/api/token/:address", async (c) => {
   lookups.set(key, { at: Date.now(), value });
   if (lookups.size > 500) lookups.delete(lookups.keys().next().value!);
   return json(c, value);
+});
+
+// ---------- проверка идеи ----------
+app.get("/api/idea/search", async (c) => {
+  const q = (c.req.query("q") ?? "").trim().slice(0, 60);
+  if (q.length < 2) return error(c, "Type a ticker, a name or a token address.");
+  if (!allow(`search:${c.get("userId")}`, 30, 60_000)) return error(c, "Too many searches, wait a minute.", 429);
+  try {
+    return json(c, { tokens: await searchTokens(q) });
+  } catch (e) {
+    console.error("[web] search:", (e as Error).message);
+    return error(c, "Search is unavailable right now. Paste the token address instead.", 503);
+  }
+});
+
+app.get("/api/idea", async (c) => {
+  const q = c.req.query();
+  const side = q.side === "sell" ? "sell" : "buy";
+  if (!ADDRESS.test(q.token ?? "")) return error(c, "A token address starts with 0x and has 40 more characters.");
+  if (!allow(`idea:${c.get("userId")}`, 20, 60_000)) return error(c, "Too many checks, wait a minute.", 429);
+  const r = await checkIdea(c.get("userId"), q.chain ?? "", q.token!, side);
+  return r ? json(c, r) : error(c, "This is not a token on that network.", 404);
 });
 
 app.all("/api/*", (c) => error(c, "Not found.", 404));

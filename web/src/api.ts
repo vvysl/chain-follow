@@ -40,3 +40,25 @@ export type ExploreWallet = {
   address: string; name: string; note: string; following: boolean;
   trades30d: number; lastTs: number | null; recent: ExploreTrade[];
 };
+
+export type Side = "buy" | "sell";
+export type Candidate = { chain: string; chainName: string; address: string; symbol: string; name: string; liquidityUsd: number | null };
+export type Fact = { stance: "for" | "against" | "unknown"; title: string; detail: string; source: string };
+export type IdeaCheck = {
+  side: Side;
+  token: { chain: string; chainName: string; address: string; symbol: string; name: string; explorerUrl: string; dexUrl: string };
+  market: {
+    priceUsd: number | null; change: { h1: number | null; h6: number | null; h24: number | null };
+    liquidityUsd: number; volume24h: number; buys24h: number; sells24h: number; fdv: number | null;
+    firstPoolAt: number | null; pools: number; dex: string; url: string;
+  } | null;
+  contract: {
+    honeypot: boolean | null; buyTax: number | null; sellTax: number | null; mintable: boolean | null;
+    openSource: boolean | null; ownerRenounced: boolean; holders: number | null; top10Pct: number | null;
+  } | null;
+  wallets: {
+    name: string; address: string; source: "yours" | "explore"; held: number | null;
+    boughtUsd: number; soldUsd: number; buys: number; sells: number; lastTs: number | null;
+  }[];
+  facts: Fact[]; unavailable: string[]; checkedAt: number;
+};

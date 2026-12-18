@@ -94,7 +94,7 @@ export function Feed({ me }: { me: Me }) {
                       <td data-label="Action"><span className={`badge ${cls}`}>{label}</span></td>
                       <td data-label="Token">
                         <span>
-                          {native ? t.symbol : <a href={`#/token/${t.token}`} title={t.token}>{t.symbol}</a>}
+                          {native ? t.symbol : <a href={`#/check/${t.chain}/${t.token}/buy`} title={`Check ${t.symbol}`}>{t.symbol}</a>}
                           {!native && <span className="muted small mono tokaddr"> {short(t.token)}</span>}
                         </span>
                       </td>

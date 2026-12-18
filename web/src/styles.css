@@ -117,3 +117,37 @@ tbody tr:hover { background: var(--panel2); }
 .exhead { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .exhead h3 { margin: 0 0 2px; }
 .recent { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }
+
+/* проверка идеи */
+.idea-form { display: grid; gap: 12px; }
+.idea-form p { margin: 0; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 3px; justify-self: start; background: var(--panel2); }
+.seg button { background: transparent; border: 0; color: var(--muted); font: inherit; font-weight: 600; padding: 7px 14px; border-radius: 7px; cursor: pointer; }
+.seg button:hover { color: var(--text); }
+.seg button.on.buy { background: rgba(46, 204, 143, .16); color: var(--green); }
+.seg button.on.sell { background: rgba(255, 91, 110, .16); color: var(--red); }
+.picks { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.pick { width: 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; text-align: left; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font: inherit; cursor: pointer; }
+.pick:hover { border-color: var(--accent); }
+.right-end { margin-left: auto; }
+.idea-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+.idea-head h3 { font-size: 20px; margin-bottom: 2px; }
+.idea-head p { margin: 0; }
+.price { display: grid; justify-items: end; gap: 2px; }
+.price b { font-size: 20px; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.facts .card { margin: 0; }
+.factcol { border-top: 3px solid var(--line); }
+.factcol.for { border-top-color: var(--green); }
+.factcol.against { border-top-color: var(--red); }
+.factcol.unknown { border-top-color: var(--amber); }
+.factcol ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.factcol li { display: grid; gap: 2px; }
+.idea-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+.idea-grid .card { margin: 0; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0; font-size: 14px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; text-align: right; }
+@media (max-width: 860px) {
+  .facts, .idea-grid { grid-template-columns: 1fr; }
+}

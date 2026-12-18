@@ -3,23 +3,26 @@ import { useBrowserAlerts } from "./alerts";
 import { api, type Me } from "./api";
 import { Explore } from "./pages/Explore";
 import { Feed } from "./pages/Feed";
+import { IdeaPage } from "./pages/Idea";
 import { Settings } from "./pages/Settings";
-import { TokenPage } from "./pages/Token";
 import { Wallets } from "./pages/Wallets";
 
 // Новые разделы добавляются в этот список: страница + пункт меню, остальное не трогаем.
+// Главный экран — проверка идеи; кошельки помогают ей фактами.
 const PAGES = [
+  { id: "check", title: "Check idea" },
   { id: "feed", title: "Feed" },
   { id: "explore", title: "Explore" },
   { id: "wallets", title: "Wallets" },
-  { id: "token", title: "Token" },
   { id: "settings", title: "Settings" },
 ] as const;
 type PageId = (typeof PAGES)[number]["id"];
 
-function parseHash(): { page: PageId; arg: string } {
-  const [, page = "", arg = ""] = location.hash.split("/");
-  return { page: PAGES.some((p) => p.id === page) ? (page as PageId) : "feed", arg };
+function parseHash(): { page: PageId; args: string[] } {
+  const [, page = "", ...args] = location.hash.split("/");
+  // старый адрес #/token/<адрес> ведёт в проверку идеи
+  if (page === "token") return { page: "check", args: ["", args[0] ?? ""] };
+  return { page: PAGES.some((p) => p.id === page) ? (page as PageId) : "check", args };
 }
 
 export function App() {
@@ -59,14 +62,14 @@ export function App() {
 
   const reset = () => {
     setMe(undefined);
-    location.hash = "#/feed";
+    location.hash = "#/check";
     void load();
   };
 
   return (
     <div className="shell">
       <header className="top">
-        <a className="brand" href="#/feed"><span className="logo" />Chain Follow</a>
+        <a className="brand" href="#/check"><span className="logo" />Chain Follow</a>
         <nav>
           {PAGES.map((p) => (
             <a key={p.id} href={`#/${p.id}`} className={route.page === p.id ? "on" : ""}>{p.title}</a>
@@ -74,10 +77,10 @@ export function App() {
         </nav>
       </header>
       <main>
+        {route.page === "check" && <IdeaPage key={`${route.args[0] ?? ""}/${route.args[1] ?? ""}`} args={route.args} />}
         {route.page === "feed" && <Feed me={me} />}
         {route.page === "explore" && <Explore me={me} />}
         {route.page === "wallets" && <Wallets me={me} />}
-        {route.page === "token" && <TokenPage key={route.arg} initial={route.arg} />}
         {route.page === "settings" && <Settings me={me} alerts={alerts} onReset={reset} />}
       </main>
       <footer>
