@@ -54,7 +54,7 @@ export type IdeaCheck = {
   } | null;
   contract: {
     honeypot: boolean | null; buyTax: number | null; sellTax: number | null; mintable: boolean | null;
-    openSource: boolean | null; ownerRenounced: boolean; holders: number | null; top10Pct: number | null;
+    openSource: boolean | null; owner: "none" | "present" | "unknown"; holders: number | null; top10Pct: number | null; poolPct: number | null;
   } | null;
   wallets: {
     name: string; address: string; source: "yours" | "explore"; held: number | null;

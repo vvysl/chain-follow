@@ -16,7 +16,7 @@ import { tg } from "../bot/telegram.js";
 import { webConfig } from "./config.js";
 import { allow } from "./limit.js";
 
-type Env = { Variables: { userId: number } };
+type Env = { Variables: { userId: number; sessionId: string } };
 const app = new Hono<Env>();
 const COOKIE = "wi_session";
 const secure = webConfig.publicUrl.startsWith("https://");
@@ -91,6 +91,7 @@ app.use("/api/*", async (c, next) => {
   const userId = id ? sessionUser(id) : null;
   if (userId !== null) {
     c.set("userId", userId);
+    c.set("sessionId", id!);
     return next();
   }
   // Новую сессию выдаём только на /api/me, остальным запросам нужна уже готовая.
@@ -100,6 +101,7 @@ app.use("/api/*", async (c, next) => {
   const v = createVisitor();
   setSessionCookie(c, v.sessionId);
   c.set("userId", v.userId);
+  c.set("sessionId", v.sessionId);
   await next();
 });
 
@@ -108,8 +110,11 @@ app.get("/api/health", (c) => json(c, { ok: true }));
 app.get("/api/me", async (c) => {
   const user = getUser(c.get("userId"));
   if (!user) return error(c, "Session expired. Reload the page.", 401);
-  const id = getCookie(c, COOKIE);
-  if (id) { renewSession(id); setSessionCookie(c, id); }
+  // Продлеваем ту сессию, по которой прошёл запрос. Куку из запроса брать нельзя: если она устарела,
+  // выше уже выдана новая, и старая её перезаписала бы — человек застрял бы на «Session expired».
+  const id = c.get("sessionId");
+  renewSession(id);
+  setSessionCookie(c, id);
   return json(c, {
     maxWallets: botConfig.maxWallets, bot: await botUsername() ?? null,
     chains: CHAINS.map((x) => ({ id: x.id, name: x.name, explorer: x.explorer })),

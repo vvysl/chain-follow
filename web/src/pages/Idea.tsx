@@ -140,7 +140,7 @@ function Result({ r }: { r: IdeaCheck }) {
         {m && (
           <div className="price">
             <b className="mono">{price(m.priceUsd)}</b>
-            <span className={`small ${(m.change.h24 ?? 0) >= 0 ? "ok" : "error"}`}>{pct(m.change.h24)} 24 h</span>
+            {m.change.h24 !== null && <span className={`small ${m.change.h24 >= 0 ? "ok" : "error"}`}>{pct(m.change.h24)} 24 h</span>}
           </div>
         )}
       </div>
@@ -162,13 +162,13 @@ function Result({ r }: { r: IdeaCheck }) {
           <h3>Market</h3>
           {!m ? <p className="muted small">No trading pools found.</p> : (
             <dl className="kv">
-              <dt>Liquidity</dt><dd className="mono">{fmtUsd(m.liquidityUsd)}</dd>
+              <dt>Liquidity in pools</dt><dd className="mono">{fmtUsd(m.liquidityUsd)}</dd>
               <dt>Volume 24 h</dt><dd className="mono">{fmtUsd(m.volume24h)}</dd>
               <dt>Change 1 h / 6 h / 24 h</dt><dd className="mono">{pct(m.change.h1)} / {pct(m.change.h6)} / {pct(m.change.h24)}</dd>
               <dt>Trades 24 h</dt><dd className="mono">{m.buys24h} buys · {m.sells24h} sells</dd>
               {m.fdv !== null && <><dt>Fully diluted value</dt><dd className="mono">{fmtUsd(m.fdv)}</dd></>}
               {m.firstPoolAt !== null && <><dt>First pool</dt><dd>{ago(m.firstPoolAt)}</dd></>}
-              <dt>Pools</dt><dd>{m.pools}{m.dex && <span className="muted"> · largest on {m.dex}</span>}</dd>
+              <dt>Pools</dt><dd>{m.pools >= 30 ? "30+" : m.pools}{m.dex && <span className="muted"> · largest on {m.dex}</span>}</dd>
             </dl>
           )}
         </div>
@@ -178,11 +178,12 @@ function Result({ r }: { r: IdeaCheck }) {
             <dl className="kv">
               <dt>Honeypot</dt><dd>{yesNo(c.honeypot, true)}</dd>
               <dt>Buy / sell tax</dt><dd className="mono">{c.buyTax === null ? "—" : `${c.buyTax.toFixed(1)}%`} / {c.sellTax === null ? "—" : `${c.sellTax.toFixed(1)}%`}</dd>
-              <dt>Owner</dt><dd>{c.ownerRenounced ? "none (renounced)" : "has an owner"}</dd>
+              <dt>Owner</dt><dd>{c.owner === "none" ? "none (renounced)" : c.owner === "present" ? "has an owner" : <span className="muted">unknown</span>}</dd>
               <dt>Mintable</dt><dd>{yesNo(c.mintable, true)}</dd>
               <dt>Verified code</dt><dd>{yesNo(c.openSource, false)}</dd>
               <dt>Holders</dt><dd className="mono">{c.holders === null ? "—" : fmt(c.holders)}</dd>
-              <dt>Top 10 holders</dt><dd className="mono">{c.top10Pct === null ? "—" : `${c.top10Pct.toFixed(1)}%`}</dd>
+              <dt>Top 10 holders</dt><dd className="mono">{c.top10Pct === null ? "—" : c.top10Pct < 0.1 ? "<0.1%" : `${c.top10Pct.toFixed(1)}%`}</dd>
+              {c.poolPct !== null && <><dt>Largest contract holds</dt><dd className="mono">{c.poolPct.toFixed(1)}%</dd></>}
             </dl>
           )}
           <p className="muted small">Scan by GoPlus. Automated scans miss things.</p>

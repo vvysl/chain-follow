@@ -47,7 +47,8 @@ export type Candidate = { chain: Chain["id"]; chainName: string; address: string
 
 type Pair = {
   chain: Chain["id"]; base: string; baseSymbol: string; baseName: string; quote: string; dex: string; url: string;
-  priceUsd: number | null; liquidityUsd: number | null; volume24h: number | null; fdv: number | null;
+  quoteSymbol: string; quoteName: string; priceUsd: number | null; priceNative: number | null;
+  liquidityUsd: number | null; volume24h: number | null; fdv: number | null;
   change: { h1: number | null; h6: number | null; h24: number | null };
   buys24h: number | null; sells24h: number | null; createdAt: number | null;
 };
@@ -62,7 +63,8 @@ function parsePair(raw: unknown): Pair | null {
   const url = str(p.url, 200);
   return {
     chain, base: baseAddr, baseSymbol: str(base.symbol, 20), baseName: str(base.name, 40),
-    quote: str(quote.address, 42).toLowerCase(), dex: str(p.dexId, 30),
+    quote: str(quote.address, 42).toLowerCase(), quoteSymbol: str(quote.symbol, 20), quoteName: str(quote.name, 40),
+    dex: str(p.dexId, 30), priceNative: num(p.priceNative),
     url: url.startsWith("https://dexscreener.com/") ? url : "",
     priceUsd: num(p.priceUsd), liquidityUsd: num(liq.usd), volume24h: num(volume.h24), fdv: num(p.fdv),
     change: { h1: num(change.h1), h6: num(change.h6), h24: num(change.h24) },
@@ -105,12 +107,25 @@ async function searchAddress(address: string): Promise<Candidate[]> {
 }
 
 // ---------- рынок ----------
+// Все пулы токена (до 30), в том числе где он стоит второй монетой: так устроены пулы USDC, WETH и других крупных.
+// Такие пулы разворачиваем, чтобы цена, покупки и продажи считались для нашего токена.
 async function marketPairs(chain: Chain, token: string): Promise<Pair[]> {
   const data = await cached(`pairs:${chain.id}:${token}`, 60_000, () =>
-    getJson(`https://api.dexscreener.com/tokens/v1/${DS_CHAIN[chain.id]}/${token}`));
-  return (Array.isArray(data) ? data : []).map(parsePair)
-    .filter((p): p is Pair => !!p && p.chain === chain.id && p.base === token)
-    .sort((a, b) => (b.liquidityUsd ?? 0) - (a.liquidityUsd ?? 0));
+    getJson(`https://api.dexscreener.com/token-pairs/v1/${DS_CHAIN[chain.id]}/${token}`));
+  const out: Pair[] = [];
+  for (const p of (Array.isArray(data) ? data : []).map(parsePair)) {
+    if (!p || p.chain !== chain.id) continue;
+    if (p.base === token) out.push(p);
+    else if (p.quote === token) {
+      const price = p.priceUsd !== null && p.priceNative ? p.priceUsd / p.priceNative : null;
+      out.push({
+        ...p, base: p.quote, baseSymbol: p.quoteSymbol, baseName: p.quoteName, quote: p.base, quoteSymbol: p.baseSymbol,
+        quoteName: p.baseName, priceUsd: price, priceNative: p.priceNative ? 1 / p.priceNative : null, fdv: null,
+        change: { h1: null, h6: null, h24: null }, buys24h: p.sells24h, sells24h: p.buys24h,
+      });
+    }
+  }
+  return out.sort((a, b) => (b.liquidityUsd ?? 0) - (a.liquidityUsd ?? 0));
 }
 
 export type Market = {
@@ -121,11 +136,12 @@ export type Market = {
 function summarize(pairs: Pair[]): Market | null {
   const main = pairs[0];
   if (!main) return null;
+  const own = pairs.find((p) => p.change.h24 !== null) ?? main;
   const sum = (f: (p: Pair) => number | null) => pairs.reduce((s, p) => s + (f(p) ?? 0), 0);
   const created = pairs.map((p) => p.createdAt).filter((x): x is number => x !== null);
   return {
-    priceUsd: main.priceUsd, change: main.change, liquidityUsd: sum((p) => p.liquidityUsd), volume24h: sum((p) => p.volume24h),
-    buys24h: sum((p) => p.buys24h), sells24h: sum((p) => p.sells24h), fdv: main.fdv,
+    priceUsd: main.priceUsd ?? own.priceUsd, change: own.change, liquidityUsd: sum((p) => p.liquidityUsd), volume24h: sum((p) => p.volume24h),
+    buys24h: sum((p) => p.buys24h), sells24h: sum((p) => p.sells24h), fdv: own.fdv,
     firstPoolAt: created.length ? Math.min(...created) : null, pools: pairs.length, dex: main.dex, url: main.url,
   };
 }
@@ -135,7 +151,8 @@ export type Contract = {
   honeypot: boolean | null; cannotSellAll: boolean | null; buyTax: number | null; sellTax: number | null;
   mintable: boolean | null; ownerCanChangeBalance: boolean | null; hiddenOwner: boolean | null; canTakeBackOwnership: boolean | null;
   pausable: boolean | null; blacklist: boolean | null; openSource: boolean | null; proxy: boolean | null;
-  ownerRenounced: boolean; holders: number | null; top10Pct: number | null; onCex: string[];
+  owner: "none" | "present" | "unknown"; ownerRenounced: boolean; holders: number | null; top10Pct: number | null;
+  poolPct: number | null; onCex: string[];
 };
 
 async function contractCheck(chain: Chain, token: string): Promise<Contract | null> {
@@ -153,11 +170,15 @@ async function contractCheck(chain: Chain, token: string): Promise<Contract | nu
   // Нет владельца — некому ставить паузу, чёрный список или выпускать новые токены через права владельца.
   const owner = str(r.owner_address, 42).toLowerCase();
   const ownerRenounced = /^0x0{40}$/.test(owner) || owner === "0x000000000000000000000000000000000000dead";
+  const ownerState = ownerRenounced ? "none" : ADDRESS.test(owner) ? "present" : "unknown";
+  // Самый крупный держатель-контракт: обычно это пул, где лежит почти весь выпуск у новых монет.
+  const topContract = holders.find((h) => h.is_contract === 1 || h.is_contract === "1");
+  const poolPct = topContract ? (num(topContract.percent) ?? 0) * 100 : null;
   return {
     honeypot: flag("is_honeypot"), cannotSellAll: flag("cannot_sell_all"), buyTax: pct("buy_tax"), sellTax: pct("sell_tax"),
     mintable: flag("is_mintable"), ownerCanChangeBalance: flag("owner_change_balance"), hiddenOwner: flag("hidden_owner"),
     canTakeBackOwnership: flag("can_take_back_ownership"), pausable: flag("transfer_pausable"), blacklist: flag("is_blacklisted"),
-    openSource: flag("is_open_source"), proxy: flag("is_proxy"), ownerRenounced, holders: num(r.holder_count), top10Pct: top10,
+    openSource: flag("is_open_source"), proxy: flag("is_proxy"), owner: ownerState, ownerRenounced, poolPct, holders: num(r.holder_count), top10Pct: top10,
     onCex: Array.isArray(cex.cex_list) ? (cex.cex_list as unknown[]).map((x) => str(x, 30)).filter(Boolean).slice(0, 8) : [],
   };
 }
@@ -211,12 +232,43 @@ async function walletFacts(chain: Chain, token: string, decimals: number, userId
 const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
 const pc = (n: number) => `${n > 0 ? "+" : ""}${n.toFixed(1)}%`;
 
-export function buildFacts(side: Side, m: Market | null, c: Contract | null, w: WalletFact[], walletCount: number): Fact[] {
+export type NameCheck = { famous: string | null; bigger: { liquidityUsd: number; address: string } | null };
+
+// Монеты с именами BTC, ETH, USDC и т. п. на этих сетях почти всегда подделки: настоящие известны по адресу.
+const FAMOUS = new Set(["BTC", "ETH", "USDC", "USDT", "DAI", "WETH", "WBTC", "CBBTC", "SOL", "BNB", "XRP", "USDE", "TRX", "DOGE"]);
+
+async function nameCheck(chain: Chain, token: string, symbol: string, liquidityUsd: number): Promise<NameCheck> {
+  const sym = symbol.toUpperCase();
+  const real = token === chain.wrapped || Boolean(chain.known[token]);
+  const famous = FAMOUS.has(sym) && !real ? sym : null;
+  let bigger: NameCheck["bigger"] = null;
+  if (!real && sym.length >= 2) {
+    // Другая монета с тем же тикером в той же сети и с ликвидностью в 10 раз больше — частый признак копии.
+    const same = (await searchTokens(symbol).catch(() => [] as Candidate[]))
+      .filter((x) => x.chain === chain.id && x.address !== token && x.symbol.toUpperCase() === sym);
+    const top = same.sort((a, b) => (b.liquidityUsd ?? 0) - (a.liquidityUsd ?? 0))[0];
+    if (top?.liquidityUsd && top.liquidityUsd >= Math.max(10 * liquidityUsd, 100_000)) bigger = { liquidityUsd: top.liquidityUsd, address: top.address };
+  }
+  return { famous, bigger };
+}
+
+export function buildFacts(side: Side, m: Market | null, c: Contract | null, w: WalletFact[], walletCount: number,
+  names: NameCheck = { famous: null, bigger: null }, symbol = ""): Fact[] {
   const facts: Fact[] = [];
   const add = (stance: Stance, source: Fact["source"], title: string, detail: string) => facts.push({ stance, source, title, detail });
   const buying = side === "buy";
   // «Риск у монеты»: при покупке это против идеи, при продаже — довод выйти.
   const risk = (title: string, detail: string) => add(buying ? "against" : "for", "contract", title, detail);
+
+  // имя
+  if (names.famous) {
+    add(buying ? "against" : "unknown", "contract", `Uses the name ${names.famous} but is not the real one`,
+      `The real ${names.famous} on this network has a different address. Tokens like this often imitate famous names.`);
+  }
+  if (names.bigger) {
+    add(buying ? "against" : "unknown", "contract", `Another ${symbol} has far more liquidity`,
+      `A token with the same ticker on this network has ${usd(names.bigger.liquidityUsd)} of liquidity (${names.bigger.address.slice(0, 6)}…${names.bigger.address.slice(-4)}). Make sure this is the one you mean.`);
+  }
 
   // контракт
   if (!c) {
@@ -235,13 +287,25 @@ export function buildFacts(side: Side, m: Market | null, c: Contract | null, w: 
     if (c.blacklist && owned) risk("Owner can blacklist addresses", "A blacklisted address cannot move its tokens.");
     if (c.proxy) risk("Upgradeable contract", "The code sits behind a proxy and can be replaced later.");
     if (c.openSource === false) risk("Source code is not verified", "Nobody can read what the contract really does.");
+    if (c.holders !== null && c.holders < 100) {
+      add(buying ? "against" : "unknown", "contract", `Only ${c.holders} holder${c.holders === 1 ? "" : "s"}`,
+        "Very few people own it. Price and liquidity can disappear fast.");
+    }
+    if (c.poolPct !== null && c.poolPct >= 90) {
+      add("unknown", "contract", `${c.poolPct.toFixed(0)}% of supply sits in one contract`,
+        "Usually the trading pool. Almost nobody holds the token outside it yet.");
+    }
+    // Неизвестный владелец важен только если у контракта есть права владельца.
+    if (c.owner === "unknown" && (c.mintable || c.pausable || c.blacklist || c.ownerCanChangeBalance)) {
+      add("unknown", "contract", "Owner unknown", "The contract has owner rights, but the scan did not tell who holds them.");
+    }
     if (c.top10Pct !== null && c.top10Pct >= 50) {
       risk(`Top 10 holders own ${c.top10Pct.toFixed(0)}%`, "A few addresses can move the price. Some of them may be exchanges.");
     }
     if (c.ownerRenounced && !c.hiddenOwner && !c.canTakeBackOwnership && buying) {
       add("for", "contract", "Contract has no owner", "Ownership is renounced, so nobody can pause, blacklist or mint through owner rights.");
     }
-    const clean = c.honeypot === false && !(owned && (c.ownerCanChangeBalance || c.mintable)) && !c.hiddenOwner && c.openSource !== false
+    const clean = (c.holders ?? 0) >= 100 && c.honeypot === false && !(owned && (c.ownerCanChangeBalance || c.mintable)) && !c.hiddenOwner && c.openSource !== false
       && (c.sellTax ?? 0) < 5 && (c.buyTax ?? 0) < 5;
     if (clean && buying) add("for", "contract", "No major contract red flags", "No honeypot, no taxes over 5%, no minting, verified code.");
     if (c.onCex.length) add("for", "contract", "Listed on centralized exchanges", c.onCex.join(", "));
@@ -327,6 +391,7 @@ export async function checkIdea(userId: number, chainId: string, address: string
     walletFacts(chain, token, meta.decimals, userId),
   ]);
   const market = pairs ? summarize(pairs) : null;
+  const names = await nameCheck(chain, token, meta.symbol, market?.liquidityUsd ?? 0);
   return {
     side,
     token: {
@@ -334,6 +399,6 @@ export async function checkIdea(userId: number, chainId: string, address: string
       explorerUrl: `${chain.explorer}/token/${token}`, dexUrl: market?.url ?? "",
     },
     market, contract, wallets, unavailable, checkedAt: Date.now(),
-    facts: buildFacts(side, market, contract, wallets, walletsOf(userId).length + CURATED.length),
+    facts: buildFacts(side, market, contract, wallets, walletsOf(userId).length + CURATED.length, names, meta.symbol),
   };
 }
