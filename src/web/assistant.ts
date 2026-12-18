@@ -4,7 +4,7 @@
 // Два способа подключить модель (нужен один):
 // - своя модель на этом же компьютере через Ollama — бесплатно (OLLAMA_MODEL в .env);
 // - Claude по API — платно (ANTHROPIC_API_KEY в .env).
-import Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
 import "dotenv/config";
 import type { IdeaCheck } from "../bot/idea.js";
 
@@ -25,7 +25,10 @@ const ollama = {
   ctx: Number(process.env.OLLAMA_CTX) || 8192,
 };
 const claudeModel = process.env.AI_MODEL || "claude-opus-5-5";
-const claude = provider === "claude" ? new Anthropic({ maxRetries: 1, timeout: 60_000 }) : null;
+// Библиотеку Claude загружаем только когда ассистент включён на Claude: без ключа сайт работает и без неё.
+let claudeClient: Promise<Anthropic> | null = null;
+const claude = () =>
+  (claudeClient ??= import("@anthropic-ai/sdk").then((m) => new m.default({ maxRetries: 1, timeout: 60_000 })));
 
 let day = "";
 let used = 0;
@@ -143,7 +146,7 @@ async function askOllama(r: IdeaCheck, messages: ChatMessage[], onText: (t: stri
 }
 
 async function askClaude(r: IdeaCheck, messages: ChatMessage[], onText: (t: string) => Promise<void>, signal: AbortSignal) {
-  const stream = claude!.beta.messages.stream({
+  const stream = (await claude()).beta.messages.stream({
     model: claudeModel,
     max_tokens: 8000,
     betas: ["server-side-fallback-2026-07-01"],
