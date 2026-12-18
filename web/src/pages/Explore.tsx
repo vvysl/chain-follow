@@ -54,7 +54,7 @@ function Th<K extends string>({ k, label, sort, toggle }: { k: K; label: string;
   );
 }
 
-const STABLE = /^(usd|eur|dai|frax|lusd|susd|gho|crvusd|pyusd|fdusd|tusd|usde|usds|usdc|usdt|usdg|usdb)|usd[a-z0-9]?$/i;
+const STABLE = /^[ws]?(usd|eur|dai|frax|lusd|susd|gho|crvusd|pyusd|fdusd|tusd|usde|usds|usdc|usdt|usdg|usdb)|usd[a-z0-9]?$/i;
 const WRAPPED = /^(w?eth|wbtc|cbbtc|cbeth|wsteth|weeth|steth|reth)$/i;
 
 type PoolKey = "volume24h" | "change1h" | "change24h" | "liquidity" | "ageHours" | "price";
