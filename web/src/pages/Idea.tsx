@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useState } from "react";
-import { api, type Candidate, type Fact, type IdeaCheck, type Side } from "../api";
+import { api, type Candidate, type Fact, type IdeaCheck, type PopularCoin, type Side } from "../api";
 import { ago, fmt, fmtUsd, short } from "../format";
 
 const STANCE = {
@@ -21,6 +21,12 @@ export function IdeaPage({ args }: { args: string[] }) {
   const [result, setResult] = useState<IdeaCheck | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [popular, setPopular] = useState<PopularCoin[]>([]);
+  const [showAll, setShowAll] = useState(false);
+
+  useEffect(() => {
+    api<{ popular: PopularCoin[] }>("/api/idea/popular").then((r) => setPopular(r.popular)).catch(() => {});
+  }, []);
 
   useEffect(() => {
     setWant(side);
@@ -57,6 +63,7 @@ export function IdeaPage({ args }: { args: string[] }) {
     setBusy(true);
     setError("");
     setCandidates(null);
+    setShowAll(false);
     try {
       const { tokens } = await api<{ tokens: Candidate[] }>(`/api/idea/search?q=${encodeURIComponent(q)}`);
       if (tokens.length === 1) open(tokens[0]!);
@@ -90,7 +97,13 @@ export function IdeaPage({ args }: { args: string[] }) {
             aria-label="Token" required />
           <button className="btn" type="submit" disabled={busy}>{busy ? "Checking…" : "Check"}</button>
         </div>
-        <p className="muted small">Ethereum, Base and Arbitrum.</p>
+        <div className="popular">
+          <span className="muted small">Popular:</span>
+          {popular.filter((p, i, a) => a.findIndex((x) => x.label === p.label) === i).map((p) => (
+            <button type="button" key={p.id} className="chipbtn" onClick={() => open(p)} title={`${p.label}, ${p.note}`}>{p.label}</button>
+          ))}
+        </div>
+        <p className="muted small">Or type a ticker, a name or a token address. Ethereum, Base and Arbitrum.</p>
       </form>
 
       {error && <p className="error">{error}</p>}
@@ -98,21 +111,7 @@ export function IdeaPage({ args }: { args: string[] }) {
       {candidates && (candidates.length === 0 ? (
         <div className="card empty"><p>Nothing found on Ethereum, Base or Arbitrum. Try the token address.</p></div>
       ) : (
-        <div className="card">
-          <h3>Which token do you mean?</h3>
-          <ul className="picks">
-            {candidates.map((c) => (
-              <li key={`${c.chain}${c.address}`}>
-                <button className="pick" onClick={() => open(c)}>
-                  <b>{c.symbol}</b> <span className="muted">{c.name}</span> <span className="chip">{c.chainName}</span>
-                  <span className="mono muted small"> {short(c.address)}</span>
-                  <span className="muted small right-end">{c.liquidityUsd === null ? "no pools found" : `liquidity ${fmtUsd(c.liquidityUsd)}`}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-          <p className="muted small">Many tokens copy famous names. Check the address before you trade.</p>
-        </div>
+        <PickList candidates={candidates} showAll={showAll} onShowAll={() => setShowAll(true)} onPick={(c) => open(c)} />
       ))}
 
       {busy && chain && !result && <p className="muted">Collecting facts…</p>}
@@ -232,4 +231,36 @@ function FactItem({ f }: { f: Fact }) {
 function yesNo(v: boolean | null, bad: boolean) {
   if (v === null) return <span className="muted">unknown</span>;
   return <span className={v === bad ? "error" : "ok"}>{v ? "yes" : "no"}</span>;
+}
+
+// Известные монеты и токены с заметной ликвидностью видны сразу; остальное (чаще всего копии) под кнопкой.
+function PickList({ candidates, showAll, onShowAll, onPick }: {
+  candidates: Candidate[]; showAll: boolean; onShowAll: () => void; onPick: (c: Candidate) => void;
+}) {
+  // Есть известные монеты: показываем только их. Нет: те, у кого заметная ликвидность.
+  const anyKnown = candidates.some((c) => c.verified);
+  const main = candidates.filter((c) => (anyKnown ? c.verified : (c.liquidityUsd ?? 0) >= 100_000));
+  const hidden = candidates.filter((c) => !main.includes(c));
+  const shown = showAll || main.length === 0 ? candidates : main;
+  return (
+    <div className="card">
+      <h3>Which token do you mean?</h3>
+      <ul className="picks">
+        {shown.map((c) => (
+          <li key={`${c.chain}${c.address}`}>
+            <button className="pick" onClick={() => onPick(c)}>
+              <b>{c.symbol}</b> <span className="muted">{c.name}</span> <span className="chip">{c.chainName}</span>
+              {c.verified && <span className="chip known" title="Address from our list of well-known tokens">known ✓</span>}
+              <span className="mono muted small"> {short(c.address)}</span>
+              <span className="muted small right-end">{c.liquidityUsd === null ? "no pools found" : `liquidity ${fmtUsd(c.liquidityUsd)}`}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {!showAll && main.length > 0 && hidden.length > 0 && (
+        <button className="ghost more" onClick={onShowAll}>Show {hidden.length} small token{hidden.length === 1 ? "" : "s"} (often copies)</button>
+      )}
+      <p className="muted small">Many tokens copy famous names. Pick the one marked “known” unless you have an exact address.</p>
+    </div>
+  );
 }

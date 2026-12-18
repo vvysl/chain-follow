@@ -151,3 +151,8 @@ tbody tr:hover { background: var(--panel2); }
 @media (max-width: 860px) {
   .facts, .idea-grid { grid-template-columns: 1fr; }
 }
+
+.popular { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.chipbtn { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 5px 14px; font: inherit; font-size: 14px; cursor: pointer; }
+.chipbtn:hover { border-color: var(--accent); color: var(--accent); }
+.chip.known { color: var(--green); border-color: rgba(46, 204, 143, .4); margin-left: 6px; }

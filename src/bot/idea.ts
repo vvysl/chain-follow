@@ -43,7 +43,55 @@ const str = (v: unknown, max = 40) => (typeof v === "string" ? v.replace(/[\p{C}
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
 // ---------- поиск токена ----------
-export type Candidate = { chain: Chain["id"]; chainName: string; address: string; symbol: string; name: string; liquidityUsd: number | null };
+export type Candidate = {
+  chain: Chain["id"]; chainName: string; address: string; symbol: string; name: string; liquidityUsd: number | null;
+  verified?: boolean; // адрес взят из нашего списка известных монет, а не из поиска
+};
+
+// ---------- известные монеты ----------
+// Адреса берём только из chains.ts (WETH сети и токены known), а не из результатов поиска: так подделку не подсунуть.
+// Биткоин в этих сетях существует только в обёрнутом виде (WBTC, cbBTC), ETH для токенов — это WETH.
+export type Popular = { id: string; label: string; note: string; aliases: string[]; tokens: { chain: Chain["id"]; address: string }[] };
+const BRIDGED: Record<string, { label: string; note: string; aliases: string[] }> = {
+  WBTC: { label: "Bitcoin", note: "wrapped (WBTC)", aliases: ["bitcoin", "btc", "wbtc", "wrapped bitcoin"] },
+  CBBTC: { label: "Bitcoin", note: "Coinbase wrapped (cbBTC)", aliases: ["bitcoin", "btc", "cbbtc", "coinbase bitcoin"] },
+  USDC: { label: "USDC", note: "USD Coin", aliases: ["usdc", "usd coin", "dollar"] },
+  USDT: { label: "USDT", note: "Tether", aliases: ["usdt", "tether", "dollar"] },
+  DAI: { label: "DAI", note: "Dai stablecoin", aliases: ["dai", "dollar"] },
+};
+export const POPULAR: Popular[] = (() => {
+  const list: Popular[] = [{
+    id: "eth", label: "Ethereum", note: "wrapped (WETH)", aliases: ["ethereum", "eth", "ether", "weth", "wrapped ether"],
+    tokens: CHAINS.map((c) => ({ chain: c.id, address: c.wrapped })),
+  }];
+  for (const key of Object.keys(BRIDGED)) {
+    const tokens = CHAINS.flatMap((c) =>
+      Object.entries(c.known).filter(([, k]) => k.symbol.toUpperCase() === key).map(([address]) => ({ chain: c.id, address })));
+    if (tokens.length) list.push({ id: key.toLowerCase(), ...BRIDGED[key]!, tokens });
+  }
+  return list;
+})();
+const isVerified = (chain: string, address: string) =>
+  POPULAR.some((p) => p.tokens.some((t) => t.chain === chain && t.address === address));
+
+async function popularMatches(query: string): Promise<Candidate[]> {
+  const q = query.trim().toLowerCase();
+  const hits = POPULAR.filter((p) => p.aliases.includes(q));
+  const out: Candidate[] = [];
+  for (const p of hits) {
+    for (const t of p.tokens) {
+      const chain = chainById(t.chain);
+      const meta = await tokenMeta(chain, t.address).catch(() => null);
+      if (!meta) continue;
+      const pairs = await marketPairs(chain, t.address).catch(() => [] as Pair[]);
+      out.push({
+        chain: chain.id, chainName: chain.name, address: t.address, symbol: meta.symbol, name: `${p.label}, ${p.note}`,
+        liquidityUsd: pairs.reduce((sum, x) => sum + (x.liquidityUsd ?? 0), 0), verified: true,
+      });
+    }
+  }
+  return out;
+}
 
 type Pair = {
   chain: Chain["id"]; base: string; baseSymbol: string; baseName: string; quote: string; dex: string; url: string;
@@ -75,6 +123,7 @@ function parsePair(raw: unknown): Pair | null {
 export async function searchTokens(q: string): Promise<Candidate[]> {
   const query = q.trim();
   if (ADDRESS.test(query)) return searchAddress(query.toLowerCase());
+  const verified = await popularMatches(query);
   const data = await cached(`search:${query.toLowerCase()}`, 60_000, () =>
     getJson(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(query)}`));
   const pairs = (Array.isArray(obj(data).pairs) ? (obj(data).pairs as unknown[]) : []).map(parsePair).filter((p): p is Pair => !!p);
@@ -87,7 +136,11 @@ export async function searchTokens(q: string): Promise<Candidate[]> {
     c.liquidityUsd = (c.liquidityUsd ?? 0) + (p.liquidityUsd ?? 0);
     byToken.set(key, c);
   }
-  return [...byToken.values()].sort((a, b) => (b.liquidityUsd ?? 0) - (a.liquidityUsd ?? 0)).slice(0, 8);
+  const seen = new Set(verified.map((c) => `${c.chain}:${c.address}`));
+  const rest = [...byToken.values()].filter((c) => !seen.has(`${c.chain}:${c.address}`))
+    .sort((a, b) => (b.liquidityUsd ?? 0) - (a.liquidityUsd ?? 0));
+  // Известные монеты сверху и всегда видны; остальные по ликвидности.
+  return [...verified.sort((a, b) => (b.liquidityUsd ?? 0) - (a.liquidityUsd ?? 0)), ...rest].slice(0, 12);
 }
 
 // По адресу ищем во всех сетях сразу: один и тот же адрес может быть токеном в нескольких.
@@ -99,7 +152,7 @@ async function searchAddress(address: string): Promise<Candidate[]> {
     const liquidity = pairs.reduce((s, p) => s + (p.liquidityUsd ?? 0), 0);
     return {
       chain: chain.id, chainName: chain.name, address, symbol: meta.symbol,
-      name: pairs[0]?.baseName ?? "", liquidityUsd: pairs.length ? liquidity : null,
+      name: pairs[0]?.baseName ?? "", liquidityUsd: pairs.length ? liquidity : null, verified: isVerified(chain.id, address),
     } satisfies Candidate;
   }));
   return found.flatMap((r) => (r.status === "fulfilled" && r.value ? [r.value] : []))

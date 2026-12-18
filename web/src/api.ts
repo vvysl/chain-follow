@@ -42,7 +42,8 @@ export type ExploreWallet = {
 };
 
 export type Side = "buy" | "sell";
-export type Candidate = { chain: string; chainName: string; address: string; symbol: string; name: string; liquidityUsd: number | null };
+export type Candidate = { chain: string; chainName: string; address: string; symbol: string; name: string; liquidityUsd: number | null; verified?: boolean };
+export type PopularCoin = { id: string; label: string; note: string; chain: string; address: string };
 export type Fact = { stance: "for" | "against" | "unknown"; title: string; detail: string; source: string };
 export type IdeaCheck = {
   side: Side;

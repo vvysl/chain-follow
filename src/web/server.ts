@@ -11,7 +11,7 @@ import { cleanupVisitors, createVisitor, deleteVisitor, renewSession, sessionUse
 import {
   ADDRESS, addWallet, explore, feedFor, getUser, syncCurated, lookupToken, removeWallet, renameWallet, walletsOf, walletsWithStats,
 } from "../bot/service.js";
-import { checkIdea, searchTokens } from "../bot/idea.js";
+import { checkIdea, POPULAR, searchTokens } from "../bot/idea.js";
 import { tg } from "../bot/telegram.js";
 import { webConfig } from "./config.js";
 import { allow } from "./limit.js";
@@ -179,6 +179,9 @@ app.get("/api/token/:address", async (c) => {
 });
 
 // ---------- проверка идеи ----------
+app.get("/api/idea/popular", (c) =>
+  json(c, { popular: POPULAR.map((p) => ({ id: p.id, label: p.label, note: p.note, chain: p.tokens[0]!.chain, address: p.tokens[0]!.address })) }));
+
 app.get("/api/idea/search", async (c) => {
   const q = (c.req.query("q") ?? "").trim().slice(0, 60);
   if (q.length < 2) return error(c, "Type a ticker, a name or a token address.");
