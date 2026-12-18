@@ -565,7 +565,7 @@ function Assistant({ r }: { r: IdeaCheck }) {
           placeholder={messages.length ? "Ask a follow-up" : "Or ask your own question"} />
         <button className="btn" type="submit" disabled={busy || !input.trim()}>{busy ? "…" : "Ask"}</button>
       </form>
-      <p className="muted small">Answers come from Claude by Anthropic and can be wrong. Check the facts above before you act.</p>
+      <p className="muted small">Answers are written by an AI model and can be wrong. Check the facts above before you act.</p>
     </div>
   );
 }

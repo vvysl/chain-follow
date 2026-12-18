@@ -13,7 +13,7 @@ import {
   ADDRESS, addWallet, explore, feedFor, getUser, syncCurated, lookupToken, removeWallet, renameWallet, walletsOf, walletsWithStats,
 } from "../bot/service.js";
 import { checkIdea, POPULAR, searchTokens, type IdeaCheck, type Side } from "../bot/idea.js";
-import { aiConfig, ask, takeDailySlot, type ChatMessage } from "./assistant.js";
+import { aiBusy, aiConfig, ask, takeDailySlot, type ChatMessage } from "./assistant.js";
 import { tg } from "../bot/telegram.js";
 import { webConfig } from "./config.js";
 import { allow } from "./limit.js";
@@ -245,6 +245,7 @@ app.post("/api/idea/ask", async (c) => {
     if (!r) return error(c, "This is not a token on that network.", 404);
     remember(userId, r);
   }
+  if (aiBusy()) return error(c, "The assistant is answering other people right now. Try again in a minute.", 503);
   if (!takeDailySlot()) return error(c, "The assistant has reached today's limit. Try again tomorrow.", 503);
   const check = r;
   return streamSSE(c, async (s) => {

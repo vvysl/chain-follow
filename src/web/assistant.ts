@@ -1,18 +1,31 @@
 // ИИ-ассистент на экране проверки идеи. Отвечает на вопросы трейдера по собранным нами фактам о монете.
 // Факты считает код (idea.ts); модель только объясняет их простыми словами и не даёт советов «покупать / продавать».
+//
+// Два способа подключить модель (нужен один):
+// - своя модель на этом же компьютере через Ollama — бесплатно (OLLAMA_MODEL в .env);
+// - Claude по API — платно (ANTHROPIC_API_KEY в .env).
 import Anthropic from "@anthropic-ai/sdk";
 import "dotenv/config";
 import type { IdeaCheck } from "../bot/idea.js";
 
+const ollamaModel = process.env.OLLAMA_MODEL?.trim() ?? "";
+const provider: "ollama" | "claude" | null = ollamaModel ? "ollama" : process.env.ANTHROPIC_API_KEY ? "claude" : null;
+
 export const aiConfig = {
-  // Ключ создаёт владелец сайта в Claude Console и кладёт в .env на компьютере с сервером. Без ключа ассистент выключен.
-  enabled: Boolean(process.env.ANTHROPIC_API_KEY),
-  model: process.env.AI_MODEL || "claude-opus-5-5",
-  // Потолок вопросов в сутки на весь сайт: страховка от неожиданного счёта.
+  enabled: provider !== null,
+  provider,
+  // Потолок вопросов в сутки на весь сайт: страховка от перегрузки компьютера (или от счёта за Claude).
   dailyLimit: Number(process.env.AI_DAILY_LIMIT) || 300,
 };
 
-const client = aiConfig.enabled ? new Anthropic({ maxRetries: 1, timeout: 60_000 }) : null;
+const ollama = {
+  url: (process.env.OLLAMA_URL || "http://127.0.0.1:11434").replace(/\/+$/, ""),
+  model: ollamaModel,
+  // Окно контекста: данные о монете и разговор занимают несколько тысяч токенов, стандартного окна Ollama не хватает.
+  ctx: Number(process.env.OLLAMA_CTX) || 8192,
+};
+const claudeModel = process.env.AI_MODEL || "claude-opus-5-5";
+const claude = provider === "claude" ? new Anthropic({ maxRetries: 1, timeout: 60_000 }) : null;
 
 let day = "";
 let used = 0;
@@ -23,6 +36,27 @@ export function takeDailySlot(): boolean {
   if (used >= aiConfig.dailyLimit) return false;
   used++;
   return true;
+}
+
+// Своя модель отвечает на один вопрос за раз. Небольшую очередь держим, остальным честно говорим «занято».
+const MAX_WAITING = 3;
+let active = 0;
+let queue: (() => void)[] = [];
+export const aiBusy = () => provider === "ollama" && active + queue.length > MAX_WAITING;
+async function slot(signal: AbortSignal): Promise<() => void> {
+  if (provider !== "ollama") return () => {};
+  if (active > 0) {
+    await new Promise<void>((resolve, reject) => {
+      const go = () => resolve();
+      queue.push(go);
+      signal.addEventListener("abort", () => { queue = queue.filter((f) => f !== go); reject(new Error("aborted")); }, { once: true });
+    });
+  }
+  active++;
+  return () => {
+    active--;
+    queue.shift()?.();
+  };
 }
 
 const SYSTEM = `You are the assistant inside Chain Follow, a website where a crypto trader checks their own trade idea (to buy or to sell a token) against facts.
@@ -56,9 +90,61 @@ function context(r: IdeaCheck): string {
 
 // Отвечает потоком: onText получает куски текста по мере генерации.
 export async function ask(r: IdeaCheck, messages: ChatMessage[], onText: (t: string) => Promise<void>, signal: AbortSignal): Promise<void> {
-  if (!client) throw new Error("assistant disabled");
-  const stream = client.beta.messages.stream({
-    model: aiConfig.model,
+  const release = await slot(signal);
+  try {
+    if (provider === "ollama") await askOllama(r, messages, onText, signal);
+    else if (provider === "claude") await askClaude(r, messages, onText, signal);
+    else throw new Error("assistant disabled");
+  } finally {
+    release();
+  }
+}
+
+// Ollama: POST /api/chat отвечает построчным JSON, в каждой строке кусок ответа.
+async function askOllama(r: IdeaCheck, messages: ChatMessage[], onText: (t: string) => Promise<void>, signal: AbortSignal) {
+  const res = await fetch(`${ollama.url}/api/chat`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      model: ollama.model, stream: true,
+      options: { num_ctx: ollama.ctx, temperature: 0.3 },
+      messages: [{ role: "system", content: `${SYSTEM}\n\n${context(r)}` }, ...messages],
+    }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(180_000)]),
+  });
+  if (!res.ok || !res.body) throw new Error(`Ollama HTTP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`);
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "", out = 0, inThink = false;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += value;
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line) as { message?: { content?: string }; error?: string; done?: boolean; eval_count?: number; prompt_eval_count?: number };
+      if (msg.error) throw new Error(`Ollama: ${msg.error}`);
+      // Некоторые модели пишут рассуждения в <think>…</think> прямо в ответе: человеку их не показываем.
+      let raw = msg.message?.content ?? "", piece = "";
+      while (raw) {
+        const tag = raw.indexOf(inThink ? "</think>" : "<think>");
+        if (tag < 0) { if (!inThink) piece += raw; break; }
+        if (!inThink) piece += raw.slice(0, tag);
+        raw = raw.slice(tag + (inThink ? 8 : 7));
+        inThink = !inThink;
+      }
+      if (!out) piece = piece.replace(/^\s+/, "");
+      if (piece) { out += piece.length; await onText(piece); }
+      if (msg.done) console.log(`[ai] ollama ${ollama.model} in ${msg.prompt_eval_count ?? "?"} out ${msg.eval_count ?? "?"}`);
+    }
+  }
+}
+
+async function askClaude(r: IdeaCheck, messages: ChatMessage[], onText: (t: string) => Promise<void>, signal: AbortSignal) {
+  const stream = claude!.beta.messages.stream({
+    model: claudeModel,
     max_tokens: 8000,
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
