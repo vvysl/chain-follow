@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useBrowserAlerts } from "./alerts";
 import { api, type Me } from "./api";
+import { Explore } from "./pages/Explore";
 import { Feed } from "./pages/Feed";
 import { Settings } from "./pages/Settings";
 import { TokenPage } from "./pages/Token";
@@ -9,6 +10,7 @@ import { Wallets } from "./pages/Wallets";
 // Новые разделы добавляются в этот список: страница + пункт меню, остальное не трогаем.
 const PAGES = [
   { id: "feed", title: "Feed" },
+  { id: "explore", title: "Explore" },
   { id: "wallets", title: "Wallets" },
   { id: "token", title: "Token" },
   { id: "settings", title: "Settings" },
@@ -73,6 +75,7 @@ export function App() {
       </header>
       <main>
         {route.page === "feed" && <Feed me={me} />}
+        {route.page === "explore" && <Explore me={me} />}
         {route.page === "wallets" && <Wallets me={me} />}
         {route.page === "token" && <TokenPage key={route.arg} initial={route.arg} />}
         {route.page === "settings" && <Settings me={me} alerts={alerts} onReset={reset} />}

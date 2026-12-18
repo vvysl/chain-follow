@@ -9,7 +9,7 @@ import { botConfig } from "../bot/config.js";
 import { CHAINS } from "../bot/chains.js";
 import { cleanupVisitors, createVisitor, deleteVisitor, renewSession, sessionUser, SESSION_TTL, visitorCount } from "../bot/sessions.js";
 import {
-  ADDRESS, addWallet, feedFor, getUser, lookupToken, removeWallet, renameWallet, walletsOf, walletsWithStats,
+  ADDRESS, addWallet, explore, feedFor, getUser, syncCurated, lookupToken, removeWallet, renameWallet, walletsOf, walletsWithStats,
 } from "../bot/service.js";
 import { tg } from "../bot/telegram.js";
 import { webConfig } from "./config.js";
@@ -144,6 +144,8 @@ app.delete("/api/wallets/:address", (c) => {
   return r.ok ? json(c, r) : error(c, r.error, 404);
 });
 
+app.get("/api/explore", (c) => json(c, { wallets: explore(c.get("userId")) }));
+
 app.get("/api/feed", (c) => {
   const q = c.req.query();
   const rows = feedFor(c.get("userId"), {
@@ -182,6 +184,7 @@ app.onError((e, c) => {
   return error(c, "Something went wrong. Please try again.", 500);
 });
 
+syncCurated();
 cleanupVisitors();
 setInterval(cleanupVisitors, 3_600_000);
 

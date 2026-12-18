@@ -111,3 +111,9 @@ tbody tr:hover { background: var(--panel2); }
   table.cards td.actions { justify-content: flex-end; padding-top: 8px; }
   table.cards td.actions::before { content: none; }
 }
+
+/* explore */
+.explore { display: grid; gap: 12px; margin-top: 12px; }
+.exhead { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.exhead h3 { margin: 0 0 2px; }
+.recent { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }

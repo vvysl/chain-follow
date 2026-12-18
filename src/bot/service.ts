@@ -2,6 +2,7 @@
 // Всё, что видит пользователь, берётся отсюда, чтобы бот и сайт отвечали одинаково.
 import { CHAINS, type Chain } from "./chains.js";
 import { botConfig } from "./config.js";
+import { CURATED } from "./curated.js";
 import { db } from "./db.js";
 import { pad, rpc } from "./rpc.js";
 import { tokenMeta } from "./trade.js";
@@ -81,6 +82,52 @@ export const walletsWithStats = (userId: number) =>
       (SELECT COUNT(*) FROM trades t WHERE t.wallet = w.address AND t.ts >= w.added_at - 60000) AS trades,
       (SELECT MAX(t.ts) FROM trades t WHERE t.wallet = w.address AND t.ts >= w.added_at - 60000) AS lastTs
     FROM wallets w WHERE w.user_id = ? ORDER BY w.added_at`).all(userId) as WalletStats[];
+
+// ---------- готовый список (Explore) ----------
+// Эти кошельки всегда под наблюдением: у системного пользователя 0. Уведомления ему не шлются (id не больше 0),
+// а сайт показывает их свежие сделки ещё до подписки.
+export function syncCurated() {
+  const now = Date.now();
+  db.prepare("INSERT OR IGNORE INTO users (id, min_usd, created_at) VALUES (0, 0, ?)").run(now);
+  db.prepare("UPDATE users SET active = 1 WHERE id = 0").run();
+  const have = new Set(walletsOf(0).map((w) => w.address));
+  const want = new Set(CURATED.map((c) => c.address));
+  let changed = false;
+  for (const c of CURATED) {
+    if (have.has(c.address)) continue;
+    db.prepare("INSERT INTO wallets VALUES (0, ?, ?, ?)").run(c.address, c.name, now);
+    changed = true;
+  }
+  for (const a of have) {
+    if (want.has(a)) continue;
+    db.prepare("DELETE FROM wallets WHERE user_id = 0 AND address = ?").run(a);
+    changed = true;
+  }
+  if (changed) bumpWallets();
+}
+
+export type ExploreTrade = Omit<FeedRow, "wallet" | "walletName" | "id">;
+export type ExploreRow = {
+  address: string; name: string; note: string; following: boolean;
+  trades30d: number; lastTs: number | null; recent: ExploreTrade[];
+};
+
+export function explore(userId: number): ExploreRow[] {
+  const mine = new Set(walletsOf(userId).map((w) => w.address));
+  const since = Date.now() - 30 * 86_400_000;
+  const count = db.prepare("SELECT COUNT(*) AS n, MAX(ts) AS last FROM trades WHERE wallet = ? AND ts >= ?");
+  const recent = db.prepare(`
+    SELECT chain, tx, side, token, symbol, amount, quote_token AS quoteToken, quote_symbol AS quoteSymbol,
+           quote_amount AS quoteAmount, usd, ts
+    FROM trades WHERE wallet = ? ORDER BY ts DESC, id DESC LIMIT 5`);
+  return CURATED.map((c) => {
+    const k = count.get(c.address, since) as { n: number; last: number | null };
+    return {
+      address: c.address, name: c.name, note: c.note, following: mine.has(c.address),
+      trades30d: k.n, lastTs: k.last, recent: recent.all(c.address) as ExploreTrade[],
+    };
+  });
+}
 
 // ---------- лента ----------
 export type FeedRow = {

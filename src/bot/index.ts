@@ -4,13 +4,15 @@ import { HINTS, onMessage } from "./commands.js";
 import { botConfig } from "./config.js";
 import { db, watchedWallets } from "./db.js";
 import { flushOutbox } from "./notify.js";
-import { walletsVersion } from "./service.js";
+import { syncCurated, walletsVersion } from "./service.js";
 import { esc, send, tg, TelegramError } from "./telegram.js";
 import { Watcher } from "./watch.js";
 
 // Без BOT_TOKEN работает только слежка за кошельками для сайта; Telegram-часть отключена.
 const hasBot = Boolean(botConfig.token);
 if (!hasBot) console.log("[bot] нет BOT_TOKEN: Telegram отключён, работает только слежка для сайта");
+
+syncCurated(); // готовый список кошельков (раздел Explore сайта) всегда под наблюдением
 
 const muted = new Map<string, Set<string>>(CHAINS.map((c) => [c.id, new Set<string>()])); // слишком активные, до перезапуска
 const watchers = CHAINS.map((chain) => ({

@@ -35,3 +35,8 @@ export type TokenFact = {
   holders: Holder[]; quiet: number; unknown: number;
 };
 export type TokenLookup = { found: TokenFact[]; unavailable: string[]; wallets: number };
+export type ExploreTrade = Omit<Trade, "wallet" | "walletName" | "id">;
+export type ExploreWallet = {
+  address: string; name: string; note: string; following: boolean;
+  trades30d: number; lastTs: number | null; recent: ExploreTrade[];
+};
