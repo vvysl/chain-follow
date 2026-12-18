@@ -171,7 +171,8 @@ app.get("/api/token/:address", async (c) => {
 app.all("/api/*", (c) => error(c, "Not found.", 404));
 
 // ---------- интерфейс ----------
-app.use("*", serveStatic({ root: webConfig.staticDir }));
+// Интерфейс живёт по адресу /app/ (так его открывает Vercel); без префикса тоже отдаём.
+app.use("*", serveStatic({ root: webConfig.staticDir, rewriteRequestPath: (p) => p.replace(/^\/app(?=\/|$)/, "") }));
 app.get("*", serveStatic({ path: `${webConfig.staticDir}/index.html` }));
 
 app.onError((e, c) => {

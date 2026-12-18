@@ -26,5 +26,19 @@
         }
       ]
     }
+  ],
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://api.chainfollow.com/api/:path*"
+    },
+    {
+      "source": "/app",
+      "destination": "https://api.chainfollow.com/app/"
+    },
+    {
+      "source": "/app/:path*",
+      "destination": "https://api.chainfollow.com/app/:path*"
+    }
   ]
 }
