@@ -54,7 +54,9 @@ app.use("/api/*", async (c, next) => {
     let host = "";
     try { host = origin ? new URL(origin).host : ""; } catch { /* неверный заголовок */ }
     const own = webConfig.publicUrl ? new URL(webConfig.publicUrl).host : c.req.header("host");
-    if (!host || host !== own) return error(c, "Request from another site.", 403);
+    // chainfollow.com и www.chainfollow.com — один и тот же сайт (Vercel перенаправляет с одного на другой)
+    const bare = (h: string | undefined) => h?.replace(/^www\./, "");
+    if (!host || bare(host) !== bare(own)) return error(c, "Request from another site.", 403);
   }
   await next();
 });
