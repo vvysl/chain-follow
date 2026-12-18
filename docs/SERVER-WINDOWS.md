@@ -34,3 +34,5 @@
 Двойной клик по `start-all.bat`: откроются три окна (слежка и бот, сайт, туннель), каждое перезапускается при сбое.
 Чтобы всё запускалось при входе в Windows, положи ярлык на `start-all.bat` в папку `shell:startup` (Win+R). Режим сна ПК лучше отключить.
 Проверка: `https://api.chainfollow.com/api/health` должен вернуть `{"ok":true}`.
+
+Deploy trigger: Vercel Git connected 2026-12-18.
