@@ -156,3 +156,21 @@ tbody tr:hover { background: var(--panel2); }
 .chipbtn { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 5px 14px; font: inherit; font-size: 14px; cursor: pointer; }
 .chipbtn:hover { border-color: var(--accent); color: var(--accent); }
 .chip.known { color: var(--green); border-color: rgba(46, 204, 143, .4); margin-left: 6px; }
+
+.small-seg button { padding: 4px 10px; font-size: 13px; }
+.news { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.news li { display: grid; gap: 2px; }
+.chip.tag { margin-right: 6px; }
+.holders { margin: 12px 0 4px; display: grid; gap: 8px; }
+.hbar { display: flex; height: 10px; border-radius: 6px; overflow: hidden; background: var(--panel2); }
+.hbar span { display: block; height: 100%; }
+.hlegend { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted); }
+.hlegend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: 0; }
+.h1 { background: var(--red); } .h2 { background: var(--amber); } .h3 { background: var(--accent); } .h4 { background: var(--green); }
+.sortbar { display: flex; gap: 8px; align-items: center; }
+.sortbar select { padding: 6px 8px; }
+.pick { justify-content: space-between; }
+.pick-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.pick-stats { display: flex; gap: 14px; align-items: baseline; font-variant-numeric: tabular-nums; margin-left: auto; }
+@media (max-width: 720px) { .pick-stats { margin-left: 0; gap: 10px; flex-wrap: wrap; } .exhead { flex-wrap: wrap; } }
+.seg button.on { background: var(--accent-dim); color: var(--text); }

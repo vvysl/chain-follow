@@ -42,7 +42,8 @@ export type ExploreWallet = {
 };
 
 export type Side = "buy" | "sell";
-export type Candidate = { chain: string; chainName: string; address: string; symbol: string; name: string; liquidityUsd: number | null; verified?: boolean };
+export type Candidate = { chain: string; chainName: string; address: string; symbol: string; name: string; liquidityUsd: number | null; verified?: boolean;
+  volume24h?: number | null; change24h?: number | null; createdAt?: number | null };
 export type PopularCoin = { id: string; label: string; note: string; chain: string; address: string };
 export type Fact = { stance: "for" | "against" | "unknown"; title: string; detail: string; source: string };
 export type IdeaCheck = {
@@ -62,4 +63,14 @@ export type IdeaCheck = {
     boughtUsd: number; soldUsd: number; buys: number; sells: number; lastTs: number | null;
   }[];
   facts: Fact[]; unavailable: string[]; checkedAt: number;
+  activity: {
+    buyers24h: number; sellers24h: number; volume1h: number; volume24h: number; bigOver: number;
+    bigTrades: { ts: number; side: "buy" | "sell"; usd: number; amount: number; wallet: string; tx: string; walletName: string | null; following: boolean }[];
+    bigBuyUsd: number; bigSellUsd: number; bigBuys: number; bigSells: number; botTrades: number;
+  } | null;
+  about: {
+    description: string; categories: string[]; website: string; twitter: string; telegram: string; discord: string;
+    holders: { count: number | null; top10: number | null; r11to30: number | null; r31to50: number | null; rest: number | null } | null;
+  } | null;
+  news: { title: string; url: string; source: string; ts: number }[];
 };

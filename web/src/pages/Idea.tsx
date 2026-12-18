@@ -122,7 +122,9 @@ export function IdeaPage({ args }: { args: string[] }) {
 
 function Result({ r }: { r: IdeaCheck }) {
   const groups = (["for", "against", "unknown"] as const).map((s) => ({ s, facts: r.facts.filter((f) => f.stance === s) }));
-  const m = r.market, c = r.contract;
+  const m = r.market, c = r.contract, a = r.activity, info = r.about;
+  const links = info ? ([["Website", info.website], ["X", info.twitter], ["Telegram", info.telegram], ["Discord", info.discord]] as const)
+    .filter(([, url]) => url) : [];
   return (
     <>
       <div className="card idea-head">
@@ -134,6 +136,7 @@ function Result({ r }: { r: IdeaCheck }) {
             {r.token.name && <>{r.token.name} · </>}<span className="mono">{short(r.token.address)}</span> ·{" "}
             <a href={r.token.explorerUrl} target="_blank" rel="noopener noreferrer">explorer ↗</a>
             {r.token.dexUrl && <> · <a href={r.token.dexUrl} target="_blank" rel="noopener noreferrer">chart ↗</a></>}
+            {links.map(([label, url]) => <span key={label}> · <a href={url} target="_blank" rel="noopener noreferrer nofollow">{label} ↗</a></span>)}
           </p>
         </div>
         {m && (
@@ -154,7 +157,25 @@ function Result({ r }: { r: IdeaCheck }) {
           </div>
         ))}
       </div>
-      {r.unavailable.length > 0 && <p className="muted small">Not available right now: {r.unavailable.join(", ")}. Try again later.</p>}
+      {r.unavailable.length > 0 && <p className="muted small">Not available right now: {r.unavailable.join(", ")}.</p>}
+
+      {a && <BigTrades a={a} chain={r.token.chain} symbol={r.token.symbol} />}
+
+      <div className="card">
+        <h3>News</h3>
+        {r.news.length === 0 ? (
+          <p className="muted small">No headlines about {r.token.symbol} in the last 7 days from Cointelegraph, Decrypt or The Block.</p>
+        ) : (
+          <ul className="news">
+            {r.news.map((n) => (
+              <li key={n.url}>
+                <a href={n.url} target="_blank" rel="noopener noreferrer">{n.title}</a>
+                <span className="muted small">{n.source} · {ago(n.ts)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
 
       <div className="idea-grid">
         <div className="card">
@@ -163,34 +184,43 @@ function Result({ r }: { r: IdeaCheck }) {
             <dl className="kv">
               <dt>Liquidity in pools</dt><dd className="mono">{fmtUsd(m.liquidityUsd)}</dd>
               <dt>Volume 24 h</dt><dd className="mono">{fmtUsd(m.volume24h)}</dd>
+              {a && a.volume1h > 0 && <><dt>Volume last hour</dt><dd className="mono">{fmtUsd(a.volume1h)} <span className="muted">({((a.volume1h * 24) / Math.max(a.volume24h, 1)).toFixed(1)}× usual)</span></dd></>}
               <dt>Change 1 h / 6 h / 24 h</dt><dd className="mono">{pct(m.change.h1)} / {pct(m.change.h6)} / {pct(m.change.h24)}</dd>
-              <dt>Trades 24 h</dt><dd className="mono">{m.buys24h} buys · {m.sells24h} sells</dd>
+              {a && a.buyers24h + a.sellers24h > 0
+                ? <><dt>People 24 h</dt><dd className="mono">{a.buyers24h} buyers · {a.sellers24h} sellers</dd></>
+                : <><dt>Trades 24 h</dt><dd className="mono">{m.buys24h} buys · {m.sells24h} sells</dd></>}
               {m.fdv !== null && <><dt>Fully diluted value</dt><dd className="mono">{fmtUsd(m.fdv)}</dd></>}
               {m.firstPoolAt !== null && <><dt>First pool</dt><dd>{ago(m.firstPoolAt)}</dd></>}
-              <dt>Pools</dt><dd>{m.pools >= 30 ? "30+" : m.pools}{m.dex && <span className="muted"> · largest on {m.dex}</span>}</dd>
             </dl>
           )}
         </div>
         <div className="card">
-          <h3>Contract</h3>
+          <h3>Contract and holders</h3>
           {!c ? <p className="muted small">Security scan not available.</p> : (
             <dl className="kv">
               <dt>Honeypot</dt><dd>{yesNo(c.honeypot, true)}</dd>
               <dt>Buy / sell tax</dt><dd className="mono">{c.buyTax === null ? "—" : `${c.buyTax.toFixed(1)}%`} / {c.sellTax === null ? "—" : `${c.sellTax.toFixed(1)}%`}</dd>
               <dt>Owner</dt><dd>{c.owner === "none" ? "none (renounced)" : c.owner === "present" ? "has an owner" : <span className="muted">unknown</span>}</dd>
               <dt>Mintable</dt><dd>{yesNo(c.mintable, true)}</dd>
-              <dt>Verified code</dt><dd>{yesNo(c.openSource, false)}</dd>
               <dt>Holders</dt><dd className="mono">{c.holders === null ? "—" : fmt(c.holders)}</dd>
-              <dt>Top 10 holders</dt><dd className="mono">{c.top10Pct === null ? "—" : c.top10Pct < 0.1 ? "<0.1%" : `${c.top10Pct.toFixed(1)}%`}</dd>
-              {c.poolPct !== null && <><dt>Largest contract holds</dt><dd className="mono">{c.poolPct.toFixed(1)}%</dd></>}
             </dl>
           )}
-          <p className="muted small">Scan by GoPlus. Automated scans miss things.</p>
+          {info?.holders && info.holders.top10 !== null && <HolderBar h={info.holders} />}
+          <p className="muted small">Scan by GoPlus, holders by GeckoTerminal. Exchanges and pools count as holders.</p>
         </div>
       </div>
 
+      {info && (info.description || info.categories.length > 0) && (
+        <div className="card">
+          <h3>About</h3>
+          {info.categories.length > 0 && <p>{info.categories.map((x) => <span key={x} className="chip tag">{x}</span>)}</p>}
+          {info.description && <p className="muted small">{info.description}{info.description.length >= 400 ? "…" : ""}</p>}
+          <p className="muted small">Written by the project, not checked by us.</p>
+        </div>
+      )}
+
       <div className="card">
-        <h3>Wallets</h3>
+        <h3>Your wallets</h3>
         {r.wallets.length === 0 ? (
           <p className="muted small">None of your wallets or the Explore wallets traded or hold this token.</p>
         ) : (
@@ -211,10 +241,108 @@ function Result({ r }: { r: IdeaCheck }) {
             </table>
           </div>
         )}
-        <p className="muted small">Your wallets count from the moment you added them. Add more on the <a href="#/wallets">Wallets</a> or <a href="#/explore">Explore</a> tab.</p>
       </div>
-      <p className="muted small">Checked {ago(r.checkedAt)}. Market data by DexScreener. This is information, not advice: the decision is yours.</p>
+      <p className="muted small">
+        Checked {ago(r.checkedAt)}. Data from DexScreener, GeckoTerminal, GoPlus and news feeds. We do not see centralized exchange orders or OTC deals.
+        This is information, not advice: the decision is yours.
+      </p>
     </>
+  );
+}
+
+// Крупные сделки за сутки: кто, сколько, в какую сторону. Отправителя можно сразу добавить в свои кошельки.
+function BigTrades({ a, chain, symbol }: { a: NonNullable<IdeaCheck["activity"]>; chain: string; symbol: string }) {
+  const [trades, setTrades] = useState(a.bigTrades);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [side, setSide] = useState<"all" | "buy" | "sell">("all");
+  const explorer = { eth: "https://etherscan.io", base: "https://basescan.org", arb: "https://arbiscan.io" }[chain] ?? "";
+
+  const follow = async (wallet: string) => {
+    setBusy(wallet);
+    setError("");
+    try {
+      await api("/api/wallets", { method: "POST", body: { address: wallet, name: `${symbol} trader ${wallet.slice(2, 6)}` } });
+      setTrades((list) => list.map((t) => (t.wallet === wallet ? { ...t, following: true } : t)));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const shown = trades.filter((t) => side === "all" || t.side === side);
+  // Кошелёк, который за сутки и покупал, и продавал крупно, чаще всего бот или маркет-мейкер, а не чьё-то мнение о монете.
+  const both = new Set(trades.filter((t) => trades.some((x) => x.wallet === t.wallet && x.side !== t.side)).map((t) => t.wallet));
+  return (
+    <div className="card">
+      <div className="exhead">
+        <div>
+          <h3>Big trades, 24 h</h3>
+          <p className="muted small">
+            Latest trades over {fmtUsd(a.bigOver)} in the largest pool: {fmtUsd(a.bigBuyUsd)} bought, {fmtUsd(a.bigSellUsd)} sold
+            {a.botTrades > 0 ? `, without ${a.botTrades} trades by likely bots.` : "."}
+          </p>
+        </div>
+        <div className="seg small-seg" role="group" aria-label="Filter">
+          {(["all", "buy", "sell"] as const).map((x) => (
+            <button key={x} type="button" className={side === x ? `on ${x === "all" ? "" : x}` : ""} onClick={() => setSide(x)}>
+              {x === "all" ? "All" : x === "buy" ? "Buys" : "Sells"}
+            </button>
+          ))}
+        </div>
+      </div>
+      {error && <p className="error">{error}</p>}
+      {shown.length === 0 ? <p className="muted small">No big trades in the last 24 hours.</p> : (
+        <div className="tablewrap">
+          <table className="cards">
+            <thead><tr><th>When</th><th>Side</th><th className="num">Size</th><th>Wallet</th><th></th></tr></thead>
+            <tbody>
+              {shown.map((t) => (
+                <tr key={`${t.tx}${t.side}`}>
+                  <td data-label="When">{ago(t.ts)}</td>
+                  <td data-label="Side"><span className={`badge ${t.side}`}>{t.side === "buy" ? "bought" : "sold"}</span></td>
+                  <td data-label="Size" className="num mono">{fmtUsd(t.usd)}{t.amount ? <span className="muted"> · {fmt(t.amount)} {symbol}</span> : null}</td>
+                  <td data-label="Wallet">
+                    <span>
+                      {t.walletName && <b>{t.walletName} </b>}
+                      <a className="mono" href={`${explorer}/address/${t.wallet}`} target="_blank" rel="noopener noreferrer">{short(t.wallet)}</a>
+                      {" "}<a className="muted small" href={`${explorer}/tx/${t.tx}`} target="_blank" rel="noopener noreferrer">tx ↗</a>
+                      {both.has(t.wallet) && <span className="chip tag" title="This wallet both bought and sold big in 24 h">buys and sells · likely a bot</span>}
+                    </span>
+                  </td>
+                  <td className="actions">
+                    {t.following ? <span className="ok small">Following ✓</span> : (
+                      <button className="ghost" disabled={busy === t.wallet} onClick={() => follow(t.wallet)}>Follow</button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="muted small">The wallet is who sent the transaction. Sometimes it is a trading bot, not a person.</p>
+    </div>
+  );
+}
+
+// Кто держит монету: десять крупнейших, следующие двадцать, ещё двадцать и все остальные.
+function HolderBar({ h }: { h: NonNullable<NonNullable<IdeaCheck["about"]>["holders"]> }) {
+  const parts = [
+    { label: "Top 10", v: h.top10, cls: "h1" }, { label: "11–30", v: h.r11to30, cls: "h2" },
+    { label: "31–50", v: h.r31to50, cls: "h3" }, { label: "Everyone else", v: h.rest, cls: "h4" },
+  ].filter((p) => p.v !== null && p.v > 0) as { label: string; v: number; cls: string }[];
+  if (!parts.length) return null;
+  return (
+    <div className="holders">
+      <div className="hbar" role="img" aria-label={parts.map((p) => `${p.label} ${p.v.toFixed(0)}%`).join(", ")}>
+        {parts.map((p) => <span key={p.label} className={p.cls} style={{ width: `${p.v}%` }} />)}
+      </div>
+      <div className="hlegend small">
+        {parts.map((p) => <span key={p.label}><i className={p.cls} />{p.label} {p.v.toFixed(0)}%</span>)}
+      </div>
+    </div>
   );
 }
 
@@ -233,26 +361,63 @@ function yesNo(v: boolean | null, bad: boolean) {
   return <span className={v === bad ? "error" : "ok"}>{v ? "yes" : "no"}</span>;
 }
 
+type SortKey = "liquidity" | "volume" | "change" | "age";
+const SORTS: { key: SortKey; label: string }[] = [
+  { key: "liquidity", label: "Liquidity" }, { key: "volume", label: "Volume 24 h" },
+  { key: "change", label: "Price change 24 h" }, { key: "age", label: "Age" },
+];
+const sortValue = (c: Candidate, k: SortKey) =>
+  k === "liquidity" ? c.liquidityUsd : k === "volume" ? c.volume24h : k === "change" ? c.change24h : c.createdAt ?? null; // по убыванию времени создания — сначала новые
+
 // Известные монеты и токены с заметной ликвидностью видны сразу; остальное (чаще всего копии) под кнопкой.
 function PickList({ candidates, showAll, onShowAll, onPick }: {
   candidates: Candidate[]; showAll: boolean; onShowAll: () => void; onPick: (c: Candidate) => void;
 }) {
+  const [sort, setSort] = useState<SortKey | "">("");
+  const [desc, setDesc] = useState(true);
   // Есть известные монеты: показываем только их. Нет: те, у кого заметная ликвидность.
   const anyKnown = candidates.some((c) => c.verified);
   const main = candidates.filter((c) => (anyKnown ? c.verified : (c.liquidityUsd ?? 0) >= 100_000));
   const hidden = candidates.filter((c) => !main.includes(c));
-  const shown = showAll || main.length === 0 ? candidates : main;
+  let shown = showAll || main.length === 0 ? candidates : main;
+  if (sort) {
+    // Пустые значения всегда в конце, в какую бы сторону ни сортировали.
+    shown = [...shown].sort((a, b) => {
+      const x = sortValue(a, sort), y = sortValue(b, sort);
+      if (x === null || x === undefined) return 1;
+      if (y === null || y === undefined) return -1;
+      return desc ? y - x : x - y;
+    });
+  }
   return (
     <div className="card">
-      <h3>Which token do you mean?</h3>
+      <div className="exhead">
+        <h3>Which token do you mean?</h3>
+        <div className="sortbar">
+          <select value={sort} onChange={(e) => setSort(e.target.value as SortKey | "")} aria-label="Sort by">
+            <option value="">Best match</option>
+            {SORTS.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
+          </select>
+          <button type="button" className="ghost" disabled={!sort} onClick={() => setDesc(!desc)} title="Change direction">
+            {sort === "age" ? (desc ? "Newest first" : "Oldest first") : desc ? "High → low" : "Low → high"}
+          </button>
+        </div>
+      </div>
       <ul className="picks">
         {shown.map((c) => (
           <li key={`${c.chain}${c.address}`}>
             <button className="pick" onClick={() => onPick(c)}>
-              <b>{c.symbol}</b> <span className="muted">{c.name}</span> <span className="chip">{c.chainName}</span>
-              {c.verified && <span className="chip known" title="Address from our list of well-known tokens">known ✓</span>}
-              <span className="mono muted small"> {short(c.address)}</span>
-              <span className="muted small right-end">{c.liquidityUsd === null ? "no pools found" : `liquidity ${fmtUsd(c.liquidityUsd)}`}</span>
+              <span className="pick-name">
+                <b>{c.symbol}</b> <span className="muted">{c.name}</span> <span className="chip">{c.chainName}</span>
+                {c.verified && <span className="chip known" title="Address from our list of well-known tokens">known ✓</span>}
+                <span className="mono muted small"> {short(c.address)}</span>
+              </span>
+              <span className="pick-stats small">
+                <span><span className="muted">liq</span> {c.liquidityUsd === null ? "—" : fmtUsd(c.liquidityUsd)}</span>
+                <span><span className="muted">vol</span> {c.volume24h == null ? "—" : fmtUsd(c.volume24h)}</span>
+                <span className={c.change24h == null ? "muted" : c.change24h >= 0 ? "ok" : "error"}>{c.change24h == null ? "—" : pct(c.change24h)}</span>
+                <span className="muted">{c.createdAt ? ago(c.createdAt) : ""}</span>
+              </span>
             </button>
           </li>
         ))}

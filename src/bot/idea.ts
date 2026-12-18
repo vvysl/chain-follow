@@ -46,7 +46,19 @@ const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object"
 export type Candidate = {
   chain: Chain["id"]; chainName: string; address: string; symbol: string; name: string; liquidityUsd: number | null;
   verified?: boolean; // адрес взят из нашего списка известных монет, а не из поиска
+  volume24h?: number | null; change24h?: number | null; createdAt?: number | null; // для сортировки списка
 };
+
+// Сводка пулов для строки поиска: ликвидность и объём суммой, изменение цены — у самого крупного пула, возраст — первый пул.
+function stats(pairs: Pair[]): Pick<Candidate, "liquidityUsd" | "volume24h" | "change24h" | "createdAt"> {
+  if (!pairs.length) return { liquidityUsd: null, volume24h: null, change24h: null, createdAt: null };
+  const created = pairs.map((p) => p.createdAt).filter((x): x is number => x !== null);
+  const sorted = [...pairs].sort((a, b) => (b.liquidityUsd ?? 0) - (a.liquidityUsd ?? 0));
+  return {
+    liquidityUsd: pairs.reduce((s, p) => s + (p.liquidityUsd ?? 0), 0), volume24h: pairs.reduce((s, p) => s + (p.volume24h ?? 0), 0),
+    change24h: sorted.find((p) => p.change.h24 !== null)?.change.h24 ?? null, createdAt: created.length ? Math.min(...created) : null,
+  };
+}
 
 // ---------- известные монеты ----------
 // Адреса берём только из chains.ts (WETH сети и токены known), а не из результатов поиска: так подделку не подсунуть.
@@ -86,7 +98,7 @@ async function popularMatches(query: string): Promise<Candidate[]> {
       const pairs = await marketPairs(chain, t.address).catch(() => [] as Pair[]);
       out.push({
         chain: chain.id, chainName: chain.name, address: t.address, symbol: meta.symbol, name: `${p.label}, ${p.note}`,
-        liquidityUsd: pairs.reduce((sum, x) => sum + (x.liquidityUsd ?? 0), 0), verified: true,
+        ...stats(pairs), verified: true,
       });
     }
   }
@@ -127,20 +139,18 @@ export async function searchTokens(q: string): Promise<Candidate[]> {
   const data = await cached(`search:${query.toLowerCase()}`, 60_000, () =>
     getJson(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(query)}`));
   const pairs = (Array.isArray(obj(data).pairs) ? (obj(data).pairs as unknown[]) : []).map(parsePair).filter((p): p is Pair => !!p);
+  const groups = new Map<string, Pair[]>();
+  for (const p of pairs) groups.set(`${p.chain}:${p.base}`, [...(groups.get(`${p.chain}:${p.base}`) ?? []), p]);
   const byToken = new Map<string, Candidate>();
-  for (const p of pairs) {
-    const key = `${p.chain}:${p.base}`;
-    const c = byToken.get(key) ?? {
-      chain: p.chain, chainName: chainById(p.chain).name, address: p.base, symbol: p.baseSymbol, name: p.baseName, liquidityUsd: 0,
-    };
-    c.liquidityUsd = (c.liquidityUsd ?? 0) + (p.liquidityUsd ?? 0);
-    byToken.set(key, c);
+  for (const [key, list] of groups) {
+    const p = list[0]!;
+    byToken.set(key, { chain: p.chain, chainName: chainById(p.chain).name, address: p.base, symbol: p.baseSymbol, name: p.baseName, ...stats(list) });
   }
   const seen = new Set(verified.map((c) => `${c.chain}:${c.address}`));
   const rest = [...byToken.values()].filter((c) => !seen.has(`${c.chain}:${c.address}`))
     .sort((a, b) => (b.liquidityUsd ?? 0) - (a.liquidityUsd ?? 0));
   // Известные монеты сверху и всегда видны; остальные по ликвидности.
-  return [...verified.sort((a, b) => (b.liquidityUsd ?? 0) - (a.liquidityUsd ?? 0)), ...rest].slice(0, 12);
+  return [...verified.sort((a, b) => (b.liquidityUsd ?? 0) - (a.liquidityUsd ?? 0)), ...rest].slice(0, 20);
 }
 
 // По адресу ищем во всех сетях сразу: один и тот же адрес может быть токеном в нескольких.
@@ -149,10 +159,9 @@ async function searchAddress(address: string): Promise<Candidate[]> {
     const meta = await tokenMeta(chain, address);
     if (!meta) return null;
     const pairs = await marketPairs(chain, address).catch(() => [] as Pair[]);
-    const liquidity = pairs.reduce((s, p) => s + (p.liquidityUsd ?? 0), 0);
     return {
       chain: chain.id, chainName: chain.name, address, symbol: meta.symbol,
-      name: pairs[0]?.baseName ?? "", liquidityUsd: pairs.length ? liquidity : null, verified: isVerified(chain.id, address),
+      name: pairs[0]?.baseName ?? "", ...stats(pairs), verified: isVerified(chain.id, address),
     } satisfies Candidate;
   }));
   return found.flatMap((r) => (r.status === "fulfilled" && r.value ? [r.value] : []))
@@ -281,8 +290,226 @@ async function walletFacts(chain: Chain, token: string, decimals: number, userId
   return out;
 }
 
+// ---------- что происходит в блокчейне (GeckoTerminal) ----------
+// Бесплатно и без ключа, около 30 запросов в минуту, поэтому всё кэшируем.
+const GT_NET: Record<Chain["id"], string> = { eth: "eth", base: "base", arb: "arbitrum" };
+// Бесплатный лимит GeckoTerminal — около 30 запросов в минуту на весь сайт. Держим запас (24 в минуту),
+// а после ответа 429 минуту не обращаемся вовсе: иначе лимит не восстановится.
+let gtCalls: number[] = [];
+let gtPauseUntil = 0;
+export class Busy extends Error {}
+async function gtFetch(path: string): Promise<unknown> {
+  const now = Date.now();
+  gtCalls = gtCalls.filter((t) => now - t < 60_000);
+  if (now < gtPauseUntil || gtCalls.length >= 24) throw new Busy("GeckoTerminal limit");
+  gtCalls.push(now);
+  try {
+    return await getJson(`https://api.geckoterminal.com/api/v2${path}`);
+  } catch (e) {
+    if ((e as Error).message === "HTTP 429") gtPauseUntil = Date.now() + 60_000;
+    throw e;
+  }
+}
+const gt = (path: string, ttl: number) => cached(`gt:${path}`, ttl, () => gtFetch(path));
+
+export type BigTrade = {
+  ts: number; side: "buy" | "sell"; usd: number; amount: number; wallet: string; tx: string;
+  walletName: string | null; following: boolean;
+};
+export type Activity = {
+  buyers24h: number; sellers24h: number; volume1h: number; volume24h: number;
+  bigOver: number; bigTrades: BigTrade[]; bigBuyUsd: number; bigSellUsd: number; bigBuys: number; bigSells: number;
+  botTrades: number; // сделки кошельков, которые за сутки и покупали, и продавали: в суммы выше не входят
+};
+
+async function activity(chain: Chain, token: string, volume24hHint: number): Promise<Activity | null> {
+  const net = GT_NET[chain.id];
+  const data = await gt(`/networks/${net}/tokens/${token}/pools?page=1`, 3 * 60_000);
+  const self = `${net}_${token}`;
+  type P = { address: string; flip: boolean; reserve: number; buyers: number; sellers: number; v1: number; v24: number };
+  const pools: P[] = [];
+  for (const raw of Array.isArray(obj(data).data) ? (obj(data).data as unknown[]) : []) {
+    const p = obj(raw), at = obj(p.attributes), rel = obj(p.relationships);
+    const base = str(obj(obj(rel.base_token).data).id, 80), quote = str(obj(obj(rel.quote_token).data).id, 80);
+    if (base !== self && quote !== self) continue;
+    const address = str(at.address, 42).toLowerCase();
+    if (!ADDRESS.test(address)) continue;
+    const t24 = obj(obj(at.transactions).h24), vol = obj(at.volume_usd);
+    const flip = base !== self; // токен стоит второй монетой: покупка пула — это продажа нашего токена
+    const buyers = num(t24.buyers) ?? 0, sellers = num(t24.sellers) ?? 0;
+    pools.push({
+      address, flip, reserve: num(at.reserve_in_usd) ?? 0,
+      buyers: flip ? sellers : buyers, sellers: flip ? buyers : sellers, v1: num(vol.h1) ?? 0, v24: num(vol.h24) ?? 0,
+    });
+  }
+  if (!pools.length) return null;
+  pools.sort((a, b) => b.reserve - a.reserve);
+  const volume24h = pools.reduce((s, p) => s + p.v24, 0) || volume24hHint;
+  // «Крупная» сделка зависит от монеты: 0,5% суточного объёма, но не меньше $1 000 и не больше $100 000.
+  const bigOver = Math.round(Math.min(100_000, Math.max(1_000, volume24h * 0.005)));
+  const trades: BigTrade[] = [];
+  // Сделки берём из самого крупного пула: там большая часть объёма, а лимит запросов не резиновый.
+  for (const p of pools.slice(0, 1)) {
+    const t = await gt(`/networks/${net}/pools/${p.address}/trades?trade_volume_in_usd_greater_than=${bigOver}`, 3 * 60_000).catch(() => null);
+    for (const raw of Array.isArray(obj(t).data) ? (obj(t).data as unknown[]) : []) {
+      const at = obj(obj(raw).attributes);
+      const kind = at.kind === "buy" ? "buy" : at.kind === "sell" ? "sell" : null;
+      const wallet = str(at.tx_from_address, 42).toLowerCase(), tx = str(at.tx_hash, 66).toLowerCase();
+      const ts = Date.parse(str(at.block_timestamp, 30)), value = num(at.volume_in_usd);
+      if (!kind || !ADDRESS.test(wallet) || !/^0x[0-9a-f]{64}$/.test(tx) || !Number.isFinite(ts) || value === null) continue;
+      const side = p.flip ? (kind === "buy" ? "sell" : "buy") : kind;
+      // сколько нашего токена: при покупке он «to», при продаже «from» (для перевёрнутого пула наоборот)
+      const amount = num(side === (p.flip ? "sell" : "buy") ? at.to_token_amount : at.from_token_amount) ?? 0;
+      trades.push({ ts, side, usd: value, amount, wallet, tx, walletName: null, following: false });
+    }
+  }
+  const day = Date.now() - DAY;
+  const recent = trades.filter((t) => t.ts >= day).sort((a, b) => b.usd - a.usd);
+  // Кошелёк, крупно торговавший в обе стороны, — обычно бот или маркет-мейкер. О направлении рынка он ничего не говорит.
+  const sides = new Map<string, Set<string>>();
+  for (const t of recent) sides.set(t.wallet, (sides.get(t.wallet) ?? new Set()).add(t.side));
+  const directional = recent.filter((t) => sides.get(t.wallet)!.size === 1);
+  const sum = (s: "buy" | "sell") => directional.filter((t) => t.side === s).reduce((x, t) => x + t.usd, 0);
+  return {
+    buyers24h: pools.reduce((s, p) => s + p.buyers, 0), sellers24h: pools.reduce((s, p) => s + p.sellers, 0),
+    volume1h: pools.reduce((s, p) => s + p.v1, 0), volume24h, bigOver,
+    bigTrades: recent.slice(0, 15), bigBuyUsd: sum("buy"), bigSellUsd: sum("sell"),
+    bigBuys: directional.filter((t) => t.side === "buy").length, bigSells: directional.filter((t) => t.side === "sell").length,
+    botTrades: recent.length - directional.length,
+  };
+}
+
+// ---------- о проекте (GeckoTerminal) ----------
+export type About = {
+  description: string; categories: string[]; website: string; twitter: string; telegram: string; discord: string;
+  holders: { count: number | null; top10: number | null; r11to30: number | null; r31to50: number | null; rest: number | null } | null;
+};
+
+const safeUrl = (v: unknown) => {
+  const u = str(v, 200);
+  try { return new URL(u).protocol === "https:" ? u : ""; } catch { return ""; }
+};
+const handle = (v: unknown) => { const h = str(v, 40).replace(/^@/, ""); return /^[A-Za-z0-9_]{1,40}$/.test(h) ? h : ""; };
+
+async function about(chain: Chain, token: string): Promise<About | null> {
+  const data = await gt(`/networks/${GT_NET[chain.id]}/tokens/${token}/info`, 6 * 3_600_000);
+  const a = obj(obj(obj(data).data).attributes);
+  if (!Object.keys(a).length) return null;
+  const h = obj(a.holders), d = obj(h.distribution_percentage);
+  const websites = Array.isArray(a.websites) ? (a.websites as unknown[]).map(safeUrl).filter(Boolean) : [];
+  const tw = handle(a.twitter_handle), tg = handle(a.telegram_handle);
+  return {
+    // Описание пишет сам проект: показываем как простой текст, коротко.
+    description: str(a.description, 2000).replace(/\s+/g, " ").slice(0, 400),
+    categories: Array.isArray(a.categories) ? (a.categories as unknown[]).map((x) => str(x, 30)).filter(Boolean).slice(0, 5) : [],
+    website: websites[0] ?? "", twitter: tw ? `https://x.com/${tw}` : "", telegram: tg ? `https://t.me/${tg}` : "",
+    discord: safeUrl(a.discord_url),
+    holders: Object.keys(h).length ? {
+      count: num(h.count), top10: num(d.top_10), r11to30: num(d["11_30"]), r31to50: num(d["31_50"]), rest: num(d.rest),
+    } : null,
+  };
+}
+
+// ---------- новости ----------
+// Заголовки из открытых RSS-лент изданий. Показываем заголовок, источник и ссылку, текст статей не копируем.
+const FEEDS = [
+  { source: "Cointelegraph", url: "https://cointelegraph.com/rss", host: "cointelegraph.com" },
+  { source: "Decrypt", url: "https://decrypt.co/feed", host: "decrypt.co" },
+  { source: "The Block", url: "https://www.theblock.co/rss.xml", host: "www.theblock.co" },
+];
+export type News = { title: string; url: string; source: string; ts: number };
+
+const unescape = (s: string) => s.replace(/<!\[CDATA\[|\]\]>/g, "").replace(/<[^>]*>/g, "")
+  .replace(/&#0?39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").trim();
+
+async function feed(f: (typeof FEEDS)[number]): Promise<News[]> {
+  return cached(`rss:${f.url}`, 15 * 60_000, async () => {
+    const res = await fetch(f.url, { headers: { "user-agent": "ChainFollow/1.0 (+https://chainfollow.com)" }, signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const xml = (await res.text()).slice(0, 2_000_000);
+    const items: News[] = [];
+    for (const m of xml.matchAll(/<item\b[\s\S]*?<\/item>/g)) {
+      const tag = (t: string) => unescape(m[0].match(new RegExp(`<${t}\\b[^>]*>([\\s\\S]*?)</${t}>`))?.[1] ?? "");
+      const title = tag("title").slice(0, 200), url = tag("link"), ts = Date.parse(tag("pubDate"));
+      let ok = false;
+      try { const u = new URL(url); ok = u.protocol === "https:" && u.hostname === f.host; } catch { /* битая ссылка */ }
+      if (title && ok && Number.isFinite(ts)) items.push({ title, url, source: f.source, ts });
+    }
+    return items;
+  });
+}
+
+// Для известных монет ищем по привычным словам: «WETH» в новостях не пишут, пишут «Ethereum».
+const NEWS_WORDS: Record<string, string[]> = {
+  WETH: ["Ethereum", "Ether", "ETH"], WBTC: ["Bitcoin", "BTC"], CBBTC: ["Bitcoin", "BTC"],
+  USDC: ["USDC", "Circle"], USDT: ["Tether", "USDT"], DAI: ["DAI", "MakerDAO", "Sky"],
+};
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+export async function newsFor(name: string, symbol: string): Promise<News[]> {
+  const sym = symbol.toUpperCase();
+  const words = NEWS_WORDS[sym] ?? [name.replace(/\b(token|coin)\b/gi, "").trim(), symbol].filter((w) => w.length >= 3);
+  if (!words.length) return [];
+  // Тикер — только целым словом и с учётом регистра (иначе «ONE» найдётся в каждой статье), имя — без учёта регистра.
+  const tests = words.map((w) => (w === w.toUpperCase() ? new RegExp(`(^|[^A-Za-z0-9$])\\$?${escapeRe(w)}([^A-Za-z0-9]|$)`)
+    : new RegExp(`\\b${escapeRe(w)}\\b`, "i")));
+  const all = (await Promise.allSettled(FEEDS.map(feed))).flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+  const since = Date.now() - 7 * DAY;
+  return all.filter((n) => n.ts >= since && tests.some((t) => t.test(n.title))).sort((a, b) => b.ts - a.ts).slice(0, 6);
+}
+
 // ---------- факты ----------
 const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
+const shortAddr = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+
+type Add = (stance: Stance, source: Fact["source"], title: string, detail: string) => void;
+function activityFacts(add: Add, buying: boolean, a: Activity) {
+  // Крупные сделки: куда тянут деньги покрупнее
+  const bigTotal = a.bigBuyUsd + a.bigSellUsd;
+  if (a.bigBuys + a.bigSells >= 3 && bigTotal > 0) {
+    const share = a.bigBuyUsd / bigTotal;
+    if (share >= 0.6 || share <= 0.4) {
+      const buyingSide = share >= 0.6;
+      add(buyingSide === buying ? "for" : "against", "market",
+        buyingSide ? `Big money is buying: ${usd(a.bigBuyUsd)} vs ${usd(a.bigSellUsd)} sold` : `Big money is selling: ${usd(a.bigSellUsd)} vs ${usd(a.bigBuyUsd)} bought`,
+        `Trades over ${usd(a.bigOver)} in the last 24 h: ${a.bigBuys} buys, ${a.bigSells} sells` +
+        (a.botTrades ? `, not counting ${a.botTrades} by wallets that both bought and sold.` : "."));
+    }
+  }
+  // Один кошелёк несколько раз в одну сторону — заметное накопление или выход
+  const byWallet = new Map<string, { side: "buy" | "sell"; n: number; usd: number; mixed: boolean }>();
+  for (const t of a.bigTrades) {
+    const w = byWallet.get(t.wallet);
+    if (!w) byWallet.set(t.wallet, { side: t.side, n: 1, usd: t.usd, mixed: false });
+    else { w.n++; w.usd += t.usd; if (w.side !== t.side) w.mixed = true; }
+  }
+  const repeat = [...byWallet.entries()].filter(([, w]) => w.n >= 2 && !w.mixed).sort((x, y) => y[1].usd - x[1].usd)[0];
+  if (repeat) {
+    const [addr, w] = repeat;
+    add(w.side === "buy" === buying ? "for" : "against", "wallets",
+      `One wallet ${w.side === "buy" ? "bought" : "sold"} ${w.n} times: ${usd(w.usd)}`,
+      `${shortAddr(addr)} made ${w.n} big ${w.side === "buy" ? "buys" : "sells"} in 24 h. You can follow it from the list below.`);
+  }
+  // Люди, а не число сделок: один бот может сделать сотню сделок
+  const people = a.buyers24h + a.sellers24h;
+  if (people >= 30) {
+    const share = a.buyers24h / people;
+    if (share >= 0.57 || share <= 0.43) {
+      const moreBuyers = share >= 0.57;
+      add(moreBuyers === buying ? "for" : "against", "market",
+        moreBuyers ? `More people buying: ${a.buyers24h} buyers vs ${a.sellers24h} sellers` : `More people selling: ${a.sellers24h} sellers vs ${a.buyers24h} buyers`,
+        "Unique wallets in the last 24 h, across the main pools. One bot counts once.");
+    }
+  }
+  // Всплеск: последний час сильно активнее обычного
+  if (a.volume24h >= 10_000 && a.volume1h > 0) {
+    const x = (a.volume1h * 24) / a.volume24h;
+    if (x >= 3) add("unknown", "market", `Trading is heating up: last hour ${x.toFixed(1)}× the usual`,
+      "Something is happening right now. Check the news and big trades before acting.");
+  }
+}
+
+
 const pc = (n: number) => `${n > 0 ? "+" : ""}${n.toFixed(1)}%`;
 
 export type NameCheck = { famous: string | null; bigger: { liquidityUsd: number; address: string } | null };
@@ -306,7 +533,7 @@ async function nameCheck(chain: Chain, token: string, symbol: string, liquidityU
 }
 
 export function buildFacts(side: Side, m: Market | null, c: Contract | null, w: WalletFact[], walletCount: number,
-  names: NameCheck = { famous: null, bigger: null }, symbol = ""): Fact[] {
+  names: NameCheck = { famous: null, bigger: null }, symbol = "", a: Activity | null = null): Fact[] {
   const facts: Fact[] = [];
   const add = (stance: Stance, source: Fact["source"], title: string, detail: string) => facts.push({ stance, source, title, detail });
   const buying = side === "buy";
@@ -355,14 +582,9 @@ export function buildFacts(side: Side, m: Market | null, c: Contract | null, w: 
     if (c.top10Pct !== null && c.top10Pct >= 50) {
       risk(`Top 10 holders own ${c.top10Pct.toFixed(0)}%`, "A few addresses can move the price. Some of them may be exchanges.");
     }
-    if (c.ownerRenounced && !c.hiddenOwner && !c.canTakeBackOwnership && buying) {
-      add("for", "contract", "Contract has no owner", "Ownership is renounced, so nobody can pause, blacklist or mint through owner rights.");
-    }
-    const clean = (c.holders ?? 0) >= 100 && c.honeypot === false && !(owned && (c.ownerCanChangeBalance || c.mintable)) && !c.hiddenOwner && c.openSource !== false
-      && (c.sellTax ?? 0) < 5 && (c.buyTax ?? 0) < 5;
-    if (clean && buying) add("for", "contract", "No major contract red flags", "No honeypot, no taxes over 5%, no minting, verified code.");
-    if (c.onCex.length) add("for", "contract", "Listed on centralized exchanges", c.onCex.join(", "));
   }
+  // Очевидное («есть на Binance», «глубокая ликвидность», «контракт чистый») в факты не пишем:
+  // это видно в таблицах ниже. Факты — только то, что может поменять решение.
 
   // рынок
   if (!m) {
@@ -370,8 +592,6 @@ export function buildFacts(side: Side, m: Market | null, c: Contract | null, w: 
   } else {
     if (m.liquidityUsd < 50_000) {
       add("against", "market", `Thin liquidity: ${usd(m.liquidityUsd)}`, "Large orders move the price a lot; getting in and out costs more.");
-    } else if (m.liquidityUsd >= 1_000_000) {
-      add("for", "market", `Deep liquidity: ${usd(m.liquidityUsd)}`, "Orders of normal size barely move the price.");
     }
     if (m.volume24h < 10_000) add("against", "market", `Little trading: ${usd(m.volume24h)} in 24 h`, "Few people trade it, so prices are less reliable.");
     if (m.firstPoolAt && Date.now() - m.firstPoolAt < 7 * DAY) {
@@ -390,7 +610,7 @@ export function buildFacts(side: Side, m: Market | null, c: Contract | null, w: 
         withYou ? "The recent trend goes your way." : "The recent trend goes against your idea.");
     }
     const total = m.buys24h + m.sells24h;
-    if (total >= 50) {
+    if (total >= 50 && !a?.buyers24h && !a?.sellers24h) {
       const share = m.buys24h / total;
       if (share >= 0.6 || share <= 0.4) {
         const moreBuys = share >= 0.6;
@@ -420,7 +640,8 @@ export function buildFacts(side: Side, m: Market | null, c: Contract | null, w: 
     if (holding) add("unknown", "wallets", `${holding} followed wallet${holding === 1 ? "" : "s"} hold it`, "Holding alone says little: they may have bought long ago.");
   }
 
-  add("unknown", "general", "What we cannot see", "Centralized exchange orders, OTC deals and wallets we do not follow. Wallet trades count only since we started watching them.");
+  // ончейн-активность: крупные сделки, люди, всплески
+  if (a) activityFacts(add, buying, a);
   return facts;
 }
 
@@ -429,6 +650,7 @@ export type IdeaCheck = {
   side: Side;
   token: { chain: Chain["id"]; chainName: string; address: string; symbol: string; name: string; explorerUrl: string; dexUrl: string };
   market: Market | null; contract: Contract | null; wallets: WalletFact[]; facts: Fact[]; unavailable: string[]; checkedAt: number;
+  activity: Activity | null; about: About | null; news: News[];
 };
 
 export async function checkIdea(userId: number, chainId: string, address: string, side: Side): Promise<IdeaCheck | null> {
@@ -444,14 +666,32 @@ export async function checkIdea(userId: number, chainId: string, address: string
     walletFacts(chain, token, meta.decimals, userId),
   ]);
   const market = pairs ? summarize(pairs) : null;
-  const names = await nameCheck(chain, token, meta.symbol, market?.liquidityUsd ?? 0);
+  const name = pairs?.[0]?.baseName ?? "";
+  const [names, act, info] = await Promise.all([
+    nameCheck(chain, token, meta.symbol, market?.liquidityUsd ?? 0),
+    activity(chain, token, market?.volume24h ?? 0).catch((e) =>
+      (unavailable.push(e instanceof Busy ? "on-chain activity (busy, try again in a minute)" : "on-chain activity"), null)),
+    about(chain, token).catch(() => null),
+  ]);
+  // Копия известной монеты не получает её новости: иначе заголовки про настоящий биткоин выглядели бы новостями этой монеты.
+  const copy = Boolean(names.famous || names.bigger) || (FAMOUS.has(meta.symbol.toUpperCase()) && !isVerified(chain.id, token));
+  const news = copy ? [] : await newsFor(name, meta.symbol).catch(() => [] as News[]);
+  // В крупных сделках подписываем знакомые кошельки и отмечаем те, за которыми человек уже следит.
+  if (act) {
+    const mine = new Map(walletsOf(userId).map((w) => [w.address, w.name]));
+    const curated = new Map(CURATED.map((c) => [c.address, c.name]));
+    for (const t of act.bigTrades) {
+      t.following = mine.has(t.wallet);
+      t.walletName = mine.get(t.wallet) ?? curated.get(t.wallet) ?? null;
+    }
+  }
   return {
     side,
     token: {
-      chain: chain.id, chainName: chain.name, address: token, symbol: meta.symbol, name: pairs?.[0]?.baseName ?? "",
+      chain: chain.id, chainName: chain.name, address: token, symbol: meta.symbol, name,
       explorerUrl: `${chain.explorer}/token/${token}`, dexUrl: market?.url ?? "",
     },
-    market, contract, wallets, unavailable, checkedAt: Date.now(),
-    facts: buildFacts(side, market, contract, wallets, walletsOf(userId).length + CURATED.length, names, meta.symbol),
+    market, contract, wallets, unavailable, checkedAt: Date.now(), activity: act, about: info, news,
+    facts: buildFacts(side, market, contract, wallets, walletsOf(userId).length + CURATED.length, names, meta.symbol, act),
   };
 }
