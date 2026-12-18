@@ -194,3 +194,13 @@ tbody tr:hover { background: var(--panel2); }
 table.market td, table.market th { padding: 8px 12px; white-space: nowrap; }
 table.market td.up { color: var(--green); }
 table.market td.down { color: var(--red); }
+
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 10px 0 6px; }
+.filters input[type="text"], .filters input:not([type]) { width: 150px; }
+.filters .check { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.presets { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+.chipbtn.on { background: var(--accent-dim); color: var(--text); border-color: var(--accent); }
+.thbtn { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; }
+.thbtn:hover, .thbtn.on { color: var(--text); }
+.seg.small button { padding: 4px 10px; font-size: 13px; }
+.filters .check input { width: auto; min-width: 0; margin: 0; }

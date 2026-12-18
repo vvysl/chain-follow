@@ -912,9 +912,9 @@ export async function overview(): Promise<Overview> {
     mood: m,
     futures: fut,
     // Один токен может сидеть в нескольких пулах: оставляем первый.
-    trending: trending && uniqueTokens(trending.filter((r) => (r.liquidity ?? 0) >= 50_000).sort(byVolume)).slice(0, 12),
+    trending: trending && uniqueTokens(trending.filter((r) => (r.liquidity ?? 0) >= 50_000).sort(byVolume)).slice(0, 30),
     // Свежие пулы — самая рискованная часть рынка, поэтому берём только те, где есть хоть какие-то деньги.
-    fresh: fresh && uniqueTokens(fresh.filter((r) => (r.liquidity ?? 0) >= 10_000 && (r.volume24h ?? 0) >= 5_000).sort((a, b) => (a.ageHours ?? 1e9) - (b.ageHours ?? 1e9))).slice(0, 12),
+    fresh: fresh && uniqueTokens(fresh.filter((r) => (r.liquidity ?? 0) >= 10_000 && (r.volume24h ?? 0) >= 5_000).sort((a, b) => (a.ageHours ?? 1e9) - (b.ageHours ?? 1e9))).slice(0, 30),
   };
 }
 const uniqueTokens = (rows: PoolRow[]) => rows.filter((r, i) => rows.findIndex((x) => x.chain === r.chain && x.token === r.token) === i);

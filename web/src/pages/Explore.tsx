@@ -31,58 +31,190 @@ function Mood({ m }: { m: NonNullable<Overview["mood"]> }) {
   );
 }
 
-function Pools({ title, note, rows, empty }: { title: string; note: string; rows: PoolRow[] | null; empty: string }) {
+type Dir = "asc" | "desc";
+function useSort<K extends string>(key: K, dir: Dir = "desc") {
+  const [sort, setSort] = useState<{ key: K; dir: Dir }>({ key, dir });
+  const toggle = (k: K) => setSort((s) => (s.key === k ? { key: k, dir: s.dir === "desc" ? "asc" : "desc" } : { key: k, dir: "desc" }));
+  return { sort, setSort, toggle };
+}
+const sortBy = <T,>(rows: T[], get: (r: T) => number | null, dir: Dir) =>
+  [...rows].sort((a, b) => {
+    const x = get(a), y = get(b);
+    if (x === null && y === null) return 0;
+    if (x === null) return 1;   // пустые значения всегда внизу
+    if (y === null) return -1;
+    return dir === "desc" ? y - x : x - y;
+  });
+function Th<K extends string>({ k, label, sort, toggle }: { k: K; label: string; sort: { key: K; dir: Dir }; toggle: (k: K) => void }) {
+  const on = sort.key === k;
+  return (
+    <th aria-sort={on ? (sort.dir === "desc" ? "descending" : "ascending") : "none"}>
+      <button type="button" className={`thbtn${on ? " on" : ""}`} onClick={() => toggle(k)}>{label}{on ? (sort.dir === "desc" ? " ↓" : " ↑") : ""}</button>
+    </th>
+  );
+}
+
+const STABLE = /^(usd|eur|dai|frax|lusd|susd|gho|crvusd|pyusd|fdusd|tusd|usde|usds|usdc|usdt|usdg|usdb)|usd[a-z0-9]?$/i;
+const WRAPPED = /^(w?eth|wbtc|cbbtc|cbeth|wsteth|weeth|steth|reth)$/i;
+
+type PoolKey = "volume24h" | "change1h" | "change24h" | "liquidity" | "ageHours" | "price";
+const POOL_SORTS: { key: PoolKey; dir: Dir; label: string }[] = [
+  { key: "volume24h", dir: "desc", label: "Most traded" },
+  { key: "change24h", dir: "desc", label: "Top gainers" },
+  { key: "change24h", dir: "asc", label: "Top losers" },
+  { key: "liquidity", dir: "desc", label: "Most liquid" },
+  { key: "ageHours", dir: "asc", label: "Newest" },
+];
+
+function Pools({ title, note, rows, empty, defaultSort }: {
+  title: string; note: string; rows: PoolRow[] | null; empty: string; defaultSort: { key: PoolKey; dir: Dir };
+}) {
+  const { sort, setSort, toggle } = useSort<PoolKey>(defaultSort.key, defaultSort.dir);
+  const [net, setNet] = useState("all");
+  const [q, setQ] = useState("");
+  const [hide, setHide] = useState(false);
+  const [minLiq, setMinLiq] = useState(0);
+  const [all, setAll] = useState(false);
+  const nets = rows ? [...new Map(rows.map((r) => [r.chain, r.chainName])).entries()] : [];
+  const shown = rows
+    ? sortBy(
+        rows.filter((r) =>
+          (net === "all" || r.chain === net) &&
+          (!hide || !(STABLE.test(r.symbol) || WRAPPED.test(r.symbol))) &&
+          (r.liquidity ?? 0) >= minLiq &&
+          (!q.trim() || r.symbol.toLowerCase().includes(q.trim().toLowerCase()))),
+        (r) => r[sort.key], sort.dir)
+    : [];
+  const list = all ? shown : shown.slice(0, 12);
   return (
     <div className="card">
       <h3>{title}</h3>
       <p className="muted small">{note}</p>
       {rows === null ? <p className="muted small">Unavailable right now. Try again in a minute.</p>
         : rows.length === 0 ? <p className="muted small">{empty}</p> : (
+        <>
+          <div className="filters">
+            <div className="seg small" role="group" aria-label="Network">
+              <button type="button" className={net === "all" ? "on" : ""} onClick={() => setNet("all")}>All</button>
+              {nets.map(([id, name]) => <button type="button" key={id} className={net === id ? "on" : ""} onClick={() => setNet(id)}>{name}</button>)}
+            </div>
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search ticker" aria-label="Search ticker" spellCheck={false} />
+            <select value={minLiq} onChange={(e) => setMinLiq(Number(e.target.value))} aria-label="Minimum liquidity">
+              <option value={0}>Any liquidity</option>
+              <option value={100_000}>Liquidity ≥ $100K</option>
+              <option value={1_000_000}>Liquidity ≥ $1M</option>
+              <option value={10_000_000}>Liquidity ≥ $10M</option>
+            </select>
+            <label className="check"><input type="checkbox" checked={hide} onChange={(e) => setHide(e.target.checked)} /> Hide stablecoins and wrapped coins</label>
+          </div>
+          <div className="presets">
+            {POOL_SORTS.map((p) => (
+              <button type="button" key={p.label} className={`chipbtn${sort.key === p.key && sort.dir === p.dir ? " on" : ""}`}
+                onClick={() => setSort({ key: p.key, dir: p.dir })}>{p.label}</button>
+            ))}
+          </div>
+          {shown.length === 0 ? <p className="muted small">Nothing matches these filters.</p> : (
+            <div className="tablewrap inner">
+              <table className="market">
+                <thead><tr>
+                  <th>Token</th>
+                  <Th k="price" label="Price" sort={sort} toggle={toggle} />
+                  <Th k="change1h" label="1 h" sort={sort} toggle={toggle} />
+                  <Th k="change24h" label="24 h" sort={sort} toggle={toggle} />
+                  <Th k="volume24h" label="Volume 24 h" sort={sort} toggle={toggle} />
+                  <Th k="liquidity" label="Liquidity" sort={sort} toggle={toggle} />
+                  <Th k="ageHours" label="Age" sort={sort} toggle={toggle} />
+                </tr></thead>
+                <tbody>
+                  {list.map((r) => (
+                    <tr key={`${r.chain}${r.token}`}>
+                      <td><a href={`#/check/${r.chain}/${r.token}/buy`}><b>{r.symbol}</b></a> <span className="chip">{r.chainName}</span></td>
+                      <td>{priceOf(r.price)}</td>
+                      <td className={tone(r.change1h)}>{pct(r.change1h)}</td>
+                      <td className={tone(r.change24h)}>{pct(r.change24h)}</td>
+                      <td>{compact(r.volume24h)}</td>
+                      <td>{compact(r.liquidity)}</td>
+                      <td>{age(r.ageHours)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {shown.length > 12 && !all && <button type="button" className="link" onClick={() => setAll(true)}>Show all {shown.length}</button>}
+        </>
+      )}
+    </div>
+  );
+}
+
+type FutKey = "change24h" | "fundingApr" | "openInterestUsd" | "volume24hUsd" | "price" | "absFunding";
+const FUT_SORTS: { key: FutKey; dir: Dir; label: string }[] = [
+  { key: "volume24hUsd", dir: "desc", label: "Most traded" },
+  { key: "change24h", dir: "desc", label: "Top gainers" },
+  { key: "change24h", dir: "asc", label: "Top losers" },
+  { key: "absFunding", dir: "desc", label: "Most crowded" },
+  { key: "openInterestUsd", dir: "desc", label: "Biggest open interest" },
+];
+function Futures({ rows }: { rows: FuturesRow[] }) {
+  const { sort, setSort, toggle } = useSort<FutKey>("volume24hUsd");
+  const [q, setQ] = useState("");
+  const [side, setSide] = useState<"all" | "long" | "short">("all");
+  const [all, setAll] = useState(false);
+  const get = (r: FuturesRow): number | null => (sort.key === "absFunding" ? Math.abs(r.fundingApr) : r[sort.key]);
+  const shown = sortBy(
+    rows.filter((r) => (!q.trim() || r.coin.toLowerCase().includes(q.trim().toLowerCase())) &&
+      (side === "all" || (side === "long" ? r.fundingApr > 0 : r.fundingApr < 0))),
+    get, sort.dir);
+  const list = all ? shown : shown.slice(0, 12);
+  return (
+    <div className="card">
+      <h3>Futures</h3>
+      <p className="muted small">
+        Liquid Hyperliquid futures. Funding is the yearly rate: positive means longs pay shorts, so the market leans long; negative means the opposite.
+        It shows positioning, not where the price goes.
+      </p>
+      <div className="filters">
+        <div className="seg small" role="group" aria-label="Positioning">
+          <button type="button" className={side === "all" ? "on" : ""} onClick={() => setSide("all")}>All</button>
+          <button type="button" className={side === "long" ? "on" : ""} onClick={() => setSide("long")}>Leaning long</button>
+          <button type="button" className={side === "short" ? "on" : ""} onClick={() => setSide("short")}>Leaning short</button>
+        </div>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search coin" aria-label="Search coin" spellCheck={false} />
+      </div>
+      <div className="presets">
+        {FUT_SORTS.map((p) => (
+          <button type="button" key={p.label} className={`chipbtn${sort.key === p.key && sort.dir === p.dir ? " on" : ""}`}
+            onClick={() => setSort({ key: p.key, dir: p.dir })}>{p.label}</button>
+        ))}
+      </div>
+      {shown.length === 0 ? <p className="muted small">Nothing matches these filters.</p> : (
         <div className="tablewrap inner">
           <table className="market">
-            <thead><tr><th>Token</th><th>Price</th><th>1 h</th><th>24 h</th><th>Volume 24 h</th><th>Liquidity</th><th>Age</th></tr></thead>
+            <thead><tr>
+              <th>Coin</th>
+              <Th k="price" label="Price" sort={sort} toggle={toggle} />
+              <Th k="change24h" label="24 h" sort={sort} toggle={toggle} />
+              <Th k="fundingApr" label="Funding / year" sort={sort} toggle={toggle} />
+              <Th k="openInterestUsd" label="Open interest" sort={sort} toggle={toggle} />
+              <Th k="volume24hUsd" label="Volume 24 h" sort={sort} toggle={toggle} />
+            </tr></thead>
             <tbody>
-              {rows.map((r) => (
-                <tr key={`${r.chain}${r.token}`}>
-                  <td><a href={`#/check/${r.chain}/${r.token}/buy`}><b>{r.symbol}</b></a> <span className="chip">{r.chainName}</span></td>
+              {list.map((r) => (
+                <tr key={r.coin}>
+                  <td><a href={r.url} target="_blank" rel="noopener noreferrer"><b>{r.coin}</b> ↗</a></td>
                   <td>{priceOf(r.price)}</td>
-                  <td className={tone(r.change1h)}>{pct(r.change1h)}</td>
                   <td className={tone(r.change24h)}>{pct(r.change24h)}</td>
-                  <td>{compact(r.volume24h)}</td>
-                  <td>{compact(r.liquidity)}</td>
-                  <td>{age(r.ageHours)}</td>
+                  <td className={r.fundingApr > 0 ? "up" : r.fundingApr < 0 ? "down" : ""}>{pct(r.fundingApr)}</td>
+                  <td>{compact(r.openInterestUsd)}</td>
+                  <td>{compact(r.volume24hUsd)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
-    </div>
-  );
-}
-
-function Futures({ title, note, rows, kind }: { title: string; note: string; rows: FuturesRow[]; kind: "move" | "funding" }) {
-  return (
-    <div className="card">
-      <h3>{title}</h3>
-      <p className="muted small">{note}</p>
-      <div className="tablewrap inner">
-        <table className="market">
-          <thead><tr><th>Coin</th><th>Price</th><th>24 h</th><th>Funding / year</th><th>Open interest</th><th>Volume 24 h</th></tr></thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.coin}>
-                <td><a href={r.url} target="_blank" rel="noopener noreferrer"><b>{r.coin}</b> ↗</a></td>
-                <td>{priceOf(r.price)}</td>
-                <td className={kind === "move" ? tone(r.change24h) : ""}>{pct(r.change24h)}</td>
-                <td className={kind === "funding" ? (r.fundingApr > 0 ? "up" : "down") : ""}>{pct(r.fundingApr)}</td>
-                <td>{compact(r.openInterestUsd)}</td>
-                <td>{compact(r.volume24hUsd)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {shown.length > 12 && !all && <button type="button" className="link" onClick={() => setAll(true)}>Show all {shown.length}</button>}
     </div>
   );
 }
@@ -99,26 +231,14 @@ function Market() {
   }, []);
   if (err && !o) return <p className="error">{err}</p>;
   if (!o) return <p className="muted">Loading the market…</p>;
-  const fut = o.futures ?? [];
-  const movers = [...fut].filter((r) => r.change24h !== null).sort((a, b) => b.change24h! - a.change24h!);
-  const crowded = [...fut].sort((a, b) => Math.abs(b.fundingApr) - Math.abs(a.fundingApr)).slice(0, 8);
   return (
     <>
       {o.mood && <Mood m={o.mood} />}
-      <Pools title="Trending on-chain" rows={o.trending} empty="Nothing to show right now."
+      <Pools title="On-chain pools" rows={o.trending} empty="Nothing to show right now." defaultSort={{ key: "volume24h", dir: "desc" }}
         note="The most traded pools on Ethereum, Base and Arbitrum in the last 24 hours, with at least $50K of liquidity. Click a token to check an idea about it." />
-      <Pools title="Fresh pools" rows={o.fresh} empty="No new pools with real trading yet."
+      <Pools title="Fresh pools" rows={o.fresh} empty="No new pools with real trading yet." defaultSort={{ key: "ageHours", dir: "asc" }}
         note="Newly created pools that already trade. This is the riskiest part of the market: many of these tokens disappear within days. Check the contract before anything else." />
-      {fut.length > 0 && (
-        <>
-          <Futures title="Biggest gainers, futures" kind="move" rows={movers.slice(0, 8)}
-            note="Coins that rose the most in 24 hours among liquid Hyperliquid futures." />
-          <Futures title="Biggest losers, futures" kind="move" rows={movers.slice(-8).reverse()}
-            note="Coins that fell the most in 24 hours among liquid Hyperliquid futures." />
-          <Futures title="Most crowded trades" kind="funding" rows={crowded}
-            note="Highest funding rates. A positive rate means longs pay shorts: the market leans long. A negative rate means the opposite. It shows positioning, not where the price goes." />
-        </>
-      )}
+      {o.futures && o.futures.length > 0 && <Futures rows={o.futures} />}
       <p className="muted small">Sources: GeckoTerminal, Hyperliquid, alternative.me. Public data, not a recommendation.</p>
     </>
   );
