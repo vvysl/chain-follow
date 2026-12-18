@@ -322,12 +322,13 @@ export type Activity = {
   botTrades: number; // сделки кошельков, которые за сутки и покупали, и продавали: в суммы выше не входят
 };
 
-async function activity(chain: Chain, token: string, volume24hHint: number): Promise<Activity | null> {
+type GtPool = { address: string; flip: boolean; reserve: number; buyers: number; sellers: number; v1: number; v24: number };
+// Пулы токена по GeckoTerminal, самый крупный первым. Ответ кэшируется: его же берут активность и график цены.
+async function gtPools(chain: Chain, token: string): Promise<GtPool[]> {
   const net = GT_NET[chain.id];
   const data = await gt(`/networks/${net}/tokens/${token}/pools?page=1`, 3 * 60_000);
   const self = `${net}_${token}`;
-  type P = { address: string; flip: boolean; reserve: number; buyers: number; sellers: number; v1: number; v24: number };
-  const pools: P[] = [];
+  const pools: GtPool[] = [];
   for (const raw of Array.isArray(obj(data).data) ? (obj(data).data as unknown[]) : []) {
     const p = obj(raw), at = obj(p.attributes), rel = obj(p.relationships);
     const base = str(obj(obj(rel.base_token).data).id, 80), quote = str(obj(obj(rel.quote_token).data).id, 80);
@@ -342,8 +343,13 @@ async function activity(chain: Chain, token: string, volume24hHint: number): Pro
       buyers: flip ? sellers : buyers, sellers: flip ? buyers : sellers, v1: num(vol.h1) ?? 0, v24: num(vol.h24) ?? 0,
     });
   }
+  return pools.sort((a, b) => b.reserve - a.reserve);
+}
+
+async function activity(chain: Chain, token: string, volume24hHint: number): Promise<Activity | null> {
+  const net = GT_NET[chain.id];
+  const pools = await gtPools(chain, token);
   if (!pools.length) return null;
-  pools.sort((a, b) => b.reserve - a.reserve);
   const volume24h = pools.reduce((s, p) => s + p.v24, 0) || volume24hHint;
   // «Крупная» сделка зависит от монеты: 0,5% суточного объёма, но не меньше $1 000 и не больше $100 000.
   const bigOver = Math.round(Math.min(100_000, Math.max(1_000, volume24h * 0.005)));
@@ -377,6 +383,110 @@ async function activity(chain: Chain, token: string, volume24hHint: number): Pro
     bigBuys: directional.filter((t) => t.side === "buy").length, bigSells: directional.filter((t) => t.side === "sell").length,
     botTrades: recent.length - directional.length,
   };
+}
+
+// ---------- шире рынка: CoinGecko, свечи, фьючерсы, настроение рынка ----------
+// История цены: дневные свечи самого крупного пула (GeckoTerminal) за 90 дней.
+export type PriceHistory = { closes: [number, number][]; change7d: number | null; change30d: number | null; high90: number; low90: number };
+async function priceHistory(chain: Chain, token: string): Promise<PriceHistory | null> {
+  const top = (await gtPools(chain, token))[0];
+  if (!top) return null;
+  const data = await gt(`/networks/${GT_NET[chain.id]}/pools/${top.address}/ohlcv/day?limit=90&currency=usd&token=${top.flip ? "quote" : "base"}`, 30 * 60_000);
+  const list = obj(obj(obj(data).data).attributes).ohlcv_list;
+  const closes: [number, number][] = [];
+  for (const row of Array.isArray(list) ? list : []) {
+    if (!Array.isArray(row)) continue;
+    const ts = num(row[0]), close = num(row[4]);
+    if (ts !== null && close !== null && close > 0) closes.push([ts * 1000, close]);
+  }
+  if (closes.length < 2) return null;
+  closes.sort((a, b) => a[0] - b[0]);
+  const last = closes[closes.length - 1]![1];
+  const ago = (days: number) => {
+    const at = closes[closes.length - 1]![0] - days * DAY;
+    const p = closes.find(([t]) => t >= at);
+    return p && p[0] - at < 2 * DAY ? (last / p[1] - 1) * 100 : null;
+  };
+  const prices = closes.map(([, c]) => c);
+  return { closes, change7d: ago(7), change30d: ago(30), high90: Math.max(...prices), low90: Math.min(...prices) };
+}
+
+// CoinGecko: место в рейтинге, капитализация, исторический максимум, сколько монет уже в обороте.
+// Бесплатный доступ без ключа — несколько запросов в минуту на весь сайт, поэтому держим строгий лимит и долгий кэш.
+const CG_PLATFORM: Record<Chain["id"], string> = { eth: "ethereum", base: "base", arb: "arbitrum-one" };
+let cgCalls: number[] = [];
+let cgPauseUntil = 0;
+async function cgFetch(path: string): Promise<unknown> {
+  const now = Date.now();
+  cgCalls = cgCalls.filter((t) => now - t < 60_000);
+  if (now < cgPauseUntil || cgCalls.length >= 8) throw new Busy("CoinGecko limit");
+  cgCalls.push(now);
+  try {
+    return await getJson(`https://api.coingecko.com/api/v3${path}`);
+  } catch (e) {
+    if ((e as Error).message === "HTTP 429") cgPauseUntil = Date.now() + 90_000;
+    if ((e as Error).message === "HTTP 404") return null; // монеты нет в CoinGecko
+    throw e;
+  }
+}
+export type Profile = {
+  id: string; symbol: string; rank: number | null; marketCap: number | null; fdv: number | null;
+  ath: number | null; athDate: number | null; fromAth: number | null;
+  circulating: number | null; total: number | null; max: number | null;
+  change7d: number | null; change30d: number | null; change1y: number | null; watchers: number | null; url: string;
+};
+async function profile(chain: Chain, token: string): Promise<Profile | null> {
+  const d = obj(await cached(`cg:${chain.id}:${token}`, 30 * 60_000, () =>
+    cgFetch(`/coins/${CG_PLATFORM[chain.id]}/contract/${token}?localization=false&tickers=false&community_data=false&developer_data=false&sparkline=false`)));
+  const id = str(d.id, 80);
+  if (!/^[a-z0-9-]+$/.test(id)) return null;
+  const m = obj(d.market_data), usdOf = (v: unknown) => num(obj(v).usd);
+  const athDate = Date.parse(str(obj(m.ath_date).usd, 40));
+  return {
+    id, symbol: str(d.symbol, 20).toUpperCase(), rank: num(d.market_cap_rank), marketCap: usdOf(m.market_cap) || null,
+    fdv: usdOf(m.fully_diluted_valuation) || null, ath: usdOf(m.ath), athDate: Number.isFinite(athDate) ? athDate : null,
+    fromAth: num(obj(m.ath_change_percentage).usd), circulating: num(m.circulating_supply), total: num(m.total_supply), max: num(m.max_supply),
+    change7d: num(m.price_change_percentage_7d), change30d: num(m.price_change_percentage_30d), change1y: num(m.price_change_percentage_1y),
+    watchers: num(d.watchlist_portfolio_users), url: `https://www.coingecko.com/en/coins/${id}`,
+  };
+}
+
+// Фьючерсы Hyperliquid: ставка финансирования и открытый интерес. Есть только у крупных монет.
+export type Perp = { coin: string; fundingApr: number; openInterestUsd: number; volume24hUsd: number; url: string };
+async function perp(symbol: string): Promise<Perp | null> {
+  const data = await cached("hl:ctx", 2 * 60_000, async () => {
+    const res = await fetch("https://api.hyperliquid.xyz/info", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "metaAndAssetCtxs" }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json() as Promise<unknown>;
+  });
+  if (!Array.isArray(data) || data.length < 2) return null;
+  const universe = obj(data[0]).universe, ctxs = data[1];
+  if (!Array.isArray(universe) || !Array.isArray(ctxs)) return null;
+  const s = symbol.toUpperCase();
+  const base = s === "WETH" ? "ETH" : s === "WBTC" || s === "CBBTC" ? "BTC" : s;
+  // Мелкие монеты Hyperliquid торгует пачками по 1000 штук: PEPE там называется kPEPE.
+  for (const name of [base, `k${base}`]) {
+    const i = universe.findIndex((u) => obj(u).name === name);
+    if (i < 0) continue;
+    const c = obj(ctxs[i]);
+    const funding = num(c.funding), oi = num(c.openInterest), px = num(c.markPx), vol = num(c.dayNtlVlm);
+    if (funding === null || oi === null || px === null) return null;
+    return { coin: name, fundingApr: funding * 24 * 365 * 100, openInterestUsd: oi * px, volume24hUsd: vol ?? 0, url: `https://app.hyperliquid.xyz/trade/${name}` };
+  }
+  return null;
+}
+
+// Индекс страха и жадности (alternative.me): настроение всего крипторынка, не одной монеты.
+export type Mood = { value: number; label: string; weekAgo: number | null };
+async function mood(): Promise<Mood | null> {
+  const d = obj(await cached("fng", 60 * 60_000, () => getJson("https://api.alternative.me/fng/?limit=8")));
+  const list = Array.isArray(d.data) ? (d.data as unknown[]).map(obj) : [];
+  const now = num(list[0]?.value);
+  if (now === null) return null;
+  return { value: now, label: str(list[0]!.value_classification, 30), weekAgo: num(list[7]?.value) };
 }
 
 // ---------- о проекте (GeckoTerminal) ----------
@@ -533,7 +643,7 @@ async function nameCheck(chain: Chain, token: string, symbol: string, liquidityU
 }
 
 export function buildFacts(side: Side, m: Market | null, c: Contract | null, w: WalletFact[], walletCount: number,
-  names: NameCheck = { famous: null, bigger: null }, symbol = "", a: Activity | null = null): Fact[] {
+  names: NameCheck = { famous: null, bigger: null }, symbol = "", a: Activity | null = null, x: Wider = {}): Fact[] {
   const facts: Fact[] = [];
   const add = (stance: Stance, source: Fact["source"], title: string, detail: string) => facts.push({ stance, source, title, detail });
   const buying = side === "buy";
@@ -642,7 +752,37 @@ export function buildFacts(side: Side, m: Market | null, c: Contract | null, w: 
 
   // ончейн-активность: крупные сделки, люди, всплески
   if (a) activityFacts(add, buying, a);
+  widerFacts(add, buying, x);
   return facts;
+}
+
+// Факты шире одного дня: месяц цены, расстояние до максимума, монеты вне оборота, фьючерсы.
+export type Wider = { profile?: Profile | null; history?: PriceHistory | null; perp?: Perp | null };
+function widerFacts(add: Add, buying: boolean, { profile: p, history: h, perp: f }: Wider) {
+  const m30 = p?.change30d ?? h?.change30d ?? null;
+  if (m30 !== null && Math.abs(m30) >= 100) {
+    add("unknown", "market", `Price ${pc(m30)} in 30 days`, "A run this big often cools off. It can work for or against you.");
+  } else if (m30 !== null && Math.abs(m30) >= 20) {
+    const withYou = buying ? m30 > 0 : m30 < 0;
+    add(withYou ? "for" : "against", "market", `Price ${pc(m30)} in 30 days`,
+      withYou ? "The monthly trend goes your way." : "The monthly trend goes against your idea.");
+  }
+  if (p && p.fromAth !== null && p.fromAth <= -70 && p.ath) {
+    const when = p.athDate ? new Date(p.athDate).toLocaleDateString("en-US", { month: "short", year: "numeric" }) : "";
+    add("unknown", "market", `${Math.round(-p.fromAth)}% below its all-time high`,
+      `The peak was $${p.ath.toPrecision(3)}${when ? ` in ${when}` : ""}. Cheap compared with the past does not mean it will go back.`);
+  }
+  if (p?.marketCap && p.fdv && p.fdv / p.marketCap >= 2) {
+    const share = Math.round((p.marketCap / p.fdv) * 100);
+    add(buying ? "against" : "unknown", "market", `Only ${share}% of the supply is in circulation`,
+      "The rest can be released later. New coins coming to market often push the price down.");
+  }
+  if (f && Math.abs(f.fundingApr) >= 20 && f.openInterestUsd >= 1_000_000) {
+    const longs = f.fundingApr > 0;
+    add("unknown", "market", longs ? "Futures traders are heavily long" : "Futures traders are heavily short",
+      `On Hyperliquid ${longs ? "longs pay shorts" : "shorts pay longs"} about ${Math.abs(f.fundingApr).toFixed(0)}% a year to hold. ` +
+      `Crowded bets sometimes unwind sharply, in either direction.`);
+  }
 }
 
 // ---------- целиком ----------
@@ -651,6 +791,7 @@ export type IdeaCheck = {
   token: { chain: Chain["id"]; chainName: string; address: string; symbol: string; name: string; explorerUrl: string; dexUrl: string };
   market: Market | null; contract: Contract | null; wallets: WalletFact[]; facts: Fact[]; unavailable: string[]; checkedAt: number;
   activity: Activity | null; about: About | null; news: News[];
+  profile: Profile | null; history: PriceHistory | null; perp: Perp | null; mood: Mood | null;
 };
 
 export async function checkIdea(userId: number, chainId: string, address: string, side: Side): Promise<IdeaCheck | null> {
@@ -667,15 +808,22 @@ export async function checkIdea(userId: number, chainId: string, address: string
   ]);
   const market = pairs ? summarize(pairs) : null;
   const name = pairs?.[0]?.baseName ?? "";
-  const [names, act, info] = await Promise.all([
+  const [names, act, info, prof, hist, fng] = await Promise.all([
     nameCheck(chain, token, meta.symbol, market?.liquidityUsd ?? 0),
     activity(chain, token, market?.volume24h ?? 0).catch((e) =>
       (unavailable.push(e instanceof Busy ? "on-chain activity (busy, try again in a minute)" : "on-chain activity"), null)),
     about(chain, token).catch(() => null),
+    profile(chain, token).catch(() => null),
+    priceHistory(chain, token).catch(() => null),
+    mood().catch(() => null),
   ]);
   // Копия известной монеты не получает её новости: иначе заголовки про настоящий биткоин выглядели бы новостями этой монеты.
   const copy = Boolean(names.famous || names.bigger) || (FAMOUS.has(meta.symbol.toUpperCase()) && !isVerified(chain.id, token));
-  const news = copy ? [] : await newsFor(name, meta.symbol).catch(() => [] as News[]);
+  const [news, fut] = await Promise.all([
+    copy ? [] : newsFor(name, meta.symbol).catch(() => [] as News[]),
+    // Фьючерсы ищем по тикеру, поэтому только у настоящих монет: известных нам или найденных CoinGecko по этому адресу.
+    !copy && (isVerified(chain.id, token) || prof?.symbol === meta.symbol.toUpperCase()) ? perp(meta.symbol).catch(() => null) : null,
+  ]);
   // В крупных сделках подписываем знакомые кошельки и отмечаем те, за которыми человек уже следит.
   if (act) {
     const mine = new Map(walletsOf(userId).map((w) => [w.address, w.name]));
@@ -692,6 +840,8 @@ export async function checkIdea(userId: number, chainId: string, address: string
       explorerUrl: `${chain.explorer}/token/${token}`, dexUrl: market?.url ?? "",
     },
     market, contract, wallets, unavailable, checkedAt: Date.now(), activity: act, about: info, news,
-    facts: buildFacts(side, market, contract, wallets, walletsOf(userId).length + CURATED.length, names, meta.symbol, act),
+    profile: prof, history: hist, perp: fut, mood: fng,
+    facts: buildFacts(side, market, contract, wallets, walletsOf(userId).length + CURATED.length, names, meta.symbol, act,
+      { profile: prof, history: hist, perp: fut }),
   };
 }

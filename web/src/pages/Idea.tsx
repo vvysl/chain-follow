@@ -1,5 +1,5 @@
-import { type FormEvent, useEffect, useState } from "react";
-import { api, type Candidate, type Fact, type IdeaCheck, type PopularCoin, type Side } from "../api";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { api, askAssistant, type Candidate, type ChatMessage, type Fact, type IdeaCheck, type PopularCoin, type Side } from "../api";
 import { ago, fmt, fmtUsd, short } from "../format";
 
 const STANCE = {
@@ -12,7 +12,7 @@ const pct = (n: number | null) => (n === null ? "—" : `${n > 0 ? "+" : ""}${n.
 const price = (n: number | null) => (n === null ? "—" : n >= 1 ? `$${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}` : `$${Number(n.toPrecision(4))}`);
 
 // Адрес экрана: #/check/<сеть>/<токен>/<buy|sell>. Его можно скопировать и открыть снова.
-export function IdeaPage({ args }: { args: string[] }) {
+export function IdeaPage({ args, ai }: { args: string[]; ai: boolean }) {
   const [chain = "", token = "", sideArg = "buy"] = args;
   const side: Side = sideArg === "sell" ? "sell" : "buy";
   const [query, setQuery] = useState(token);
@@ -115,12 +115,12 @@ export function IdeaPage({ args }: { args: string[] }) {
       ))}
 
       {busy && chain && !result && <p className="muted">Collecting facts…</p>}
-      {result && <Result r={result} />}
+      {result && <Result r={result} ai={ai} />}
     </section>
   );
 }
 
-function Result({ r }: { r: IdeaCheck }) {
+function Result({ r, ai }: { r: IdeaCheck; ai: boolean }) {
   const groups = (["for", "against", "unknown"] as const).map((s) => ({ s, facts: r.facts.filter((f) => f.stance === s) }));
   const m = r.market, c = r.contract, a = r.activity, info = r.about;
   const links = info ? ([["Website", info.website], ["X", info.twitter], ["Telegram", info.telegram], ["Discord", info.discord]] as const)
@@ -158,6 +158,10 @@ function Result({ r }: { r: IdeaCheck }) {
         ))}
       </div>
       {r.unavailable.length > 0 && <p className="muted small">Not available right now: {r.unavailable.join(", ")}.</p>}
+
+      {ai && <Assistant r={r} />}
+
+      <Wider r={r} />
 
       {a && <BigTrades a={a} chain={r.token.chain} symbol={r.token.symbol} />}
 
@@ -243,7 +247,7 @@ function Result({ r }: { r: IdeaCheck }) {
         )}
       </div>
       <p className="muted small">
-        Checked {ago(r.checkedAt)}. Data from DexScreener, GeckoTerminal, GoPlus and news feeds. We do not see centralized exchange orders or OTC deals.
+        Checked {ago(r.checkedAt)}. Data from DexScreener, GeckoTerminal, GoPlus, CoinGecko, Hyperliquid, alternative.me and news feeds. We do not see centralized exchange orders or OTC deals.
         This is information, not advice: the decision is yours.
       </p>
     </>
@@ -426,6 +430,142 @@ function PickList({ candidates, showAll, onShowAll, onPick }: {
         <button className="ghost more" onClick={onShowAll}>Show {hidden.length} small token{hidden.length === 1 ? "" : "s"} (often copies)</button>
       )}
       <p className="muted small">Many tokens copy famous names. Pick the one marked “known” unless you have an exact address.</p>
+    </div>
+  );
+}
+
+// Цена за 90 дней и данные шире одного пула: CoinGecko, фьючерсы, настроение всего рынка.
+function Wider({ r }: { r: IdeaCheck }) {
+  const p = r.profile, h = r.history, f = r.perp, mood = r.mood;
+  if (!p && !h && !f && !mood) return null;
+  return (
+    <div className="idea-grid">
+      <div className="card">
+        <h3>Price, 90 days</h3>
+        {h ? <Spark closes={h.closes} /> : <p className="muted small">No price history for this token.</p>}
+        <dl className="kv">
+          <dt>Change 7 d / 30 d</dt>
+          <dd className="mono">{pct(p?.change7d ?? h?.change7d ?? null)} / {pct(p?.change30d ?? h?.change30d ?? null)}</dd>
+          {p?.change1y != null && <><dt>Change 1 year</dt><dd className="mono">{pct(p.change1y)}</dd></>}
+          {h && <><dt>90-day range</dt><dd className="mono">{price(h.low90)} – {price(h.high90)}</dd></>}
+          {p?.ath != null && <><dt>All-time high</dt><dd className="mono">{price(p.ath)}{p.fromAth !== null && <span className="muted"> ({pct(p.fromAth)} from it{p.athDate ? `, ${new Date(p.athDate).toLocaleDateString("en-US", { month: "short", year: "numeric" })}` : ""})</span>}</dd></>}
+        </dl>
+      </div>
+      <div className="card">
+        <h3>Wider picture</h3>
+        <dl className="kv">
+          {p?.rank != null && <><dt>Market cap rank</dt><dd className="mono">#{p.rank}</dd></>}
+          {p?.marketCap != null && <><dt>Market cap</dt><dd className="mono">{fmtUsd(p.marketCap)}</dd></>}
+          {p?.marketCap && p.fdv ? <><dt>In circulation</dt><dd className="mono">{Math.min(100, Math.round((p.marketCap / p.fdv) * 100))}% of all coins</dd></> : null}
+          {p?.watchers != null && <><dt>Watchlists on CoinGecko</dt><dd className="mono">{fmt(p.watchers)}</dd></>}
+          {f && <><dt>Futures funding</dt><dd className="mono">{f.fundingApr > 0 ? "+" : ""}{f.fundingApr.toFixed(1)}% a year <span className="muted">({f.fundingApr >= 0 ? "longs pay" : "shorts pay"})</span></dd></>}
+          {f && <><dt>Futures open interest</dt><dd className="mono">{fmtUsd(f.openInterestUsd)}</dd></>}
+          {mood && <><dt>Whole market mood</dt><dd>{mood.label} <span className="mono muted">{mood.value}/100{mood.weekAgo !== null ? `, week ago ${mood.weekAgo}` : ""}</span></dd></>}
+        </dl>
+        {!p && !f && <p className="muted small">This token is not listed on CoinGecko and has no futures market.</p>}
+        <p className="muted small">
+          {p && <><a href={p.url} target="_blank" rel="noopener noreferrer">CoinGecko ↗</a> · </>}
+          {f && <><a href={f.url} target="_blank" rel="noopener noreferrer">Hyperliquid {f.coin} ↗</a> · </>}
+          Mood is the Fear and Greed index by alternative.me.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function Spark({ closes }: { closes: [number, number][] }) {
+  const w = 600, h = 120;
+  const ys = closes.map(([, c]) => c), lo = Math.min(...ys), hi = Math.max(...ys), span = hi - lo || hi || 1;
+  const t0 = closes[0]![0], t1 = closes[closes.length - 1]![0], dt = t1 - t0 || 1;
+  const pts = closes.map(([t, c]) => `${(((t - t0) / dt) * w).toFixed(1)},${(h - 4 - ((c - lo) / span) * (h - 8)).toFixed(1)}`).join(" ");
+  const up = ys[ys.length - 1]! >= ys[0]!;
+  return (
+    <svg className={`spark ${up ? "up" : "down"}`} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img"
+      aria-label={`Price over ${closes.length} days, ${up ? "up" : "down"} overall`}>
+      <polyline points={pts} fill="none" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+const SUGGESTIONS = [
+  "Explain the risks in simple words",
+  "What do the big trades tell me?",
+  "What would prove my idea wrong?",
+  "Sum it all up in 3 points",
+];
+
+// Ассистент: отвечает на вопросы по фактам этой проверки. Разговор живёт, пока открыта эта монета.
+function Assistant({ r }: { r: IdeaCheck }) {
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const abort = useRef<AbortController | null>(null);
+  const end = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => () => abort.current?.abort(), []);
+  useEffect(() => { if (messages.length) end.current?.scrollIntoView({ block: "nearest" }); }, [messages]);
+
+  const send = async (q: string) => {
+    const question = q.trim().slice(0, 1500);
+    if (!question || busy) return;
+    const history: ChatMessage[] = [...messages, { role: "user", content: question }];
+    setMessages([...history, { role: "assistant", content: "" }]);
+    setInput("");
+    setError("");
+    setBusy(true);
+    const ctrl = new AbortController();
+    abort.current = ctrl;
+    let answer = "";
+    try {
+      await askAssistant({ chain: r.token.chain, token: r.token.address, side: r.side, messages: history.slice(-12) }, (t) => {
+        answer += t;
+        setMessages([...history, { role: "assistant", content: answer }]);
+      }, ctrl.signal);
+      if (!answer) throw new Error("No answer this time. Try again.");
+    } catch (e) {
+      if (ctrl.signal.aborted) return;
+      setError((e as Error).message);
+      // Неудачный вопрос убираем из истории, чтобы его можно было задать снова.
+      setMessages(answer ? [...history, { role: "assistant", content: answer }] : messages);
+      if (!answer) setInput(question);
+    } finally {
+      if (!ctrl.signal.aborted) setBusy(false);
+    }
+  };
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void send(input);
+  };
+
+  return (
+    <div className="card assistant">
+      <h3>Ask about this {r.side === "buy" ? "buy" : "sell"} idea</h3>
+      {messages.length === 0 ? (
+        <>
+          <p className="muted small">The assistant reads every fact on this page and answers in plain words, in your language. It explains, it does not decide for you.</p>
+          <div className="popular">
+            {SUGGESTIONS.map((s) => <button type="button" key={s} className="chipbtn" onClick={() => void send(s)} disabled={busy}>{s}</button>)}
+          </div>
+        </>
+      ) : (
+        <div className="chat" aria-live="polite">
+          {messages.map((m, i) => (
+            <div key={i} className={`msg ${m.role}`}>
+              {m.content || <span className="muted">Thinking…</span>}
+            </div>
+          ))}
+          <div ref={end} />
+        </div>
+      )}
+      {error && <p className="error">{error}</p>}
+      <form className="form" onSubmit={submit}>
+        <input value={input} onChange={(e) => setInput(e.target.value)} maxLength={1500} aria-label="Your question"
+          placeholder={messages.length ? "Ask a follow-up" : "Or ask your own question"} />
+        <button className="btn" type="submit" disabled={busy || !input.trim()}>{busy ? "…" : "Ask"}</button>
+      </form>
+      <p className="muted small">Answers come from Claude by Anthropic and can be wrong. Check the facts above before you act.</p>
     </div>
   );
 }

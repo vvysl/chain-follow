@@ -77,7 +77,7 @@ export function App() {
         </nav>
       </header>
       <main>
-        {route.page === "check" && <IdeaPage key={`${route.args[0] ?? ""}/${route.args[1] ?? ""}`} args={route.args} />}
+        {route.page === "check" && <IdeaPage key={`${route.args[0] ?? ""}/${route.args[1] ?? ""}`} args={route.args} ai={me?.ai ?? false} />}
         {route.page === "feed" && <Feed me={me} />}
         {route.page === "explore" && <Explore me={me} />}
         {route.page === "wallets" && <Wallets me={me} />}

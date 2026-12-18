@@ -22,7 +22,7 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
 }
 
 export type Chain = { id: string; name: string; explorer: string };
-export type Me = { maxWallets: number; bot: string | null; chains: Chain[] };
+export type Me = { maxWallets: number; bot: string | null; chains: Chain[]; ai: boolean };
 export type Wallet = { address: string; name: string; added_at: number; trades: number; lastTs: number | null };
 export type Trade = {
   id: number; chain: string; tx: string; wallet: string; walletName: string; side: "buy" | "sell" | "swap";
@@ -73,4 +73,51 @@ export type IdeaCheck = {
     holders: { count: number | null; top10: number | null; r11to30: number | null; r31to50: number | null; rest: number | null } | null;
   } | null;
   news: { title: string; url: string; source: string; ts: number }[];
+  profile: {
+    id: string; symbol: string; rank: number | null; marketCap: number | null; fdv: number | null;
+    ath: number | null; athDate: number | null; fromAth: number | null;
+    circulating: number | null; total: number | null; max: number | null;
+    change7d: number | null; change30d: number | null; change1y: number | null; watchers: number | null; url: string;
+  } | null;
+  history: { closes: [number, number][]; change7d: number | null; change30d: number | null; high90: number; low90: number } | null;
+  perp: { coin: string; fundingApr: number; openInterestUsd: number; volume24hUsd: number; url: string } | null;
+  mood: { value: number; label: string; weekAgo: number | null } | null;
 };
+
+export type ChatMessage = { role: "user" | "assistant"; content: string };
+
+// Вопрос ассистенту. Ответ приходит потоком событий: onText получает куски текста по мере их появления.
+export async function askAssistant(body: { chain: string; token: string; side: Side; messages: ChatMessage[] },
+  onText: (t: string) => void, signal: AbortSignal): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch("/api/idea/ask", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+      credentials: "same-origin", signal,
+    });
+  } catch (e) {
+    if (signal.aborted) throw e;
+    throw new ApiError(0, "Cannot reach the server.");
+  }
+  if (!res.ok || !res.body) {
+    const data = await res.json().catch(() => ({}));
+    throw new ApiError(res.status, (data as { error?: string }).error ?? "Something went wrong.");
+  }
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += value;
+    let cut: number;
+    while ((cut = buf.indexOf("\n\n")) >= 0) {
+      const chunk = buf.slice(0, cut);
+      buf = buf.slice(cut + 2);
+      const event = /^event: ?(.*)$/m.exec(chunk)?.[1]?.trim() ?? "message";
+      const data = chunk.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.replace(/^data: ?/, "")).join("\n");
+      if (event === "text") onText(JSON.parse(data) as string);
+      else if (event === "error") throw new ApiError(503, JSON.parse(data) as string);
+      else if (event === "done") return;
+    }
+  }
+}

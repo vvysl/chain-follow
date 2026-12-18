@@ -4,6 +4,7 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { streamSSE } from "hono/streaming";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { botConfig } from "../bot/config.js";
 import { CHAINS } from "../bot/chains.js";
@@ -11,7 +12,8 @@ import { cleanupVisitors, createVisitor, deleteVisitor, renewSession, sessionUse
 import {
   ADDRESS, addWallet, explore, feedFor, getUser, syncCurated, lookupToken, removeWallet, renameWallet, walletsOf, walletsWithStats,
 } from "../bot/service.js";
-import { checkIdea, POPULAR, searchTokens } from "../bot/idea.js";
+import { checkIdea, POPULAR, searchTokens, type IdeaCheck, type Side } from "../bot/idea.js";
+import { aiConfig, ask, takeDailySlot, type ChatMessage } from "./assistant.js";
 import { tg } from "../bot/telegram.js";
 import { webConfig } from "./config.js";
 import { allow } from "./limit.js";
@@ -61,7 +63,10 @@ app.use("/api/*", async (c, next) => {
   }
   await next();
 });
-app.use("/api/*", bodyLimit({ maxSize: 10_000, onError: (c) => error(c, "Request too large.", 400) }));
+// Вопросы ассистенту несут с собой историю разговора, поэтому им разрешаем тело побольше.
+const smallBody = bodyLimit({ maxSize: 10_000, onError: (c) => error(c, "Request too large.", 400) });
+const chatBody = bodyLimit({ maxSize: 64_000, onError: (c) => error(c, "The conversation is too long. Start a new one.", 400) });
+app.use("/api/*", (c, next) => (c.req.path === "/api/idea/ask" ? chatBody(c, next) : smallBody(c, next)));
 
 async function body(c: Context): Promise<Record<string, unknown>> {
   const b = await c.req.json().catch(() => null);
@@ -116,7 +121,7 @@ app.get("/api/me", async (c) => {
   renewSession(id);
   setSessionCookie(c, id);
   return json(c, {
-    maxWallets: botConfig.maxWallets, bot: await botUsername() ?? null,
+    maxWallets: botConfig.maxWallets, bot: await botUsername() ?? null, ai: aiConfig.enabled,
     chains: CHAINS.map((x) => ({ id: x.id, name: x.name, explorer: x.explorer })),
   });
 });
@@ -194,13 +199,66 @@ app.get("/api/idea/search", async (c) => {
   }
 });
 
+// Последняя проверка каждого человека: ассистент отвечает по ней же, не собирая данные заново на каждый вопрос.
+const checks = new Map<string, IdeaCheck>();
+const checkKey = (userId: number, chain: string, token: string, side: Side) => `${userId}:${chain}:${token.toLowerCase()}:${side}`;
+function remember(userId: number, r: IdeaCheck) {
+  checks.set(checkKey(userId, r.token.chain, r.token.address, r.side), r);
+  if (checks.size > 1000) checks.delete(checks.keys().next().value!);
+}
+
 app.get("/api/idea", async (c) => {
   const q = c.req.query();
   const side = q.side === "sell" ? "sell" : "buy";
   if (!ADDRESS.test(q.token ?? "")) return error(c, "A token address starts with 0x and has 40 more characters.");
   if (!allow(`idea:${c.get("userId")}`, 20, 60_000)) return error(c, "Too many checks, wait a minute.", 429);
   const r = await checkIdea(c.get("userId"), q.chain ?? "", q.token!, side);
+  if (r) remember(c.get("userId"), r);
   return r ? json(c, r) : error(c, "This is not a token on that network.", 404);
+});
+
+// Вопрос ассистенту. Ответ идёт потоком (server-sent events): text — кусок ответа, error — сообщение об ошибке, done — конец.
+app.post("/api/idea/ask", async (c) => {
+  if (!aiConfig.enabled) return error(c, "The assistant is not switched on yet.", 503);
+  const userId = c.get("userId");
+  const b = await body(c);
+  const side: Side = b.side === "sell" ? "sell" : "buy";
+  const chain = text(b.chain, 10), token = text(b.token, 42);
+  if (!ADDRESS.test(token)) return error(c, "A token address starts with 0x and has 40 more characters.");
+  const raw = Array.isArray(b.messages) ? b.messages.slice(-12) : [];
+  const messages: ChatMessage[] = [];
+  for (const m of raw) {
+    const role = (m as { role?: unknown })?.role, content = (m as { content?: unknown })?.content;
+    if ((role !== "user" && role !== "assistant") || typeof content !== "string" || !content.trim()) return error(c, "Bad message.");
+    messages.push({ role, content: content.slice(0, role === "user" ? 1500 : 4000) });
+  }
+  // Разговор начинается и заканчивается вопросом человека; роли чередуются.
+  while (messages[0]?.role === "assistant") messages.shift();
+  if (!messages.length || messages[messages.length - 1]!.role !== "user") return error(c, "Ask a question first.");
+  if (messages.some((m, i) => i > 0 && m.role === messages[i - 1]!.role)) return error(c, "Bad conversation.");
+  if (!allow(`ask:${userId}`, 8, 10 * 60_000) || !allow(`askh:${userId}`, 30, 3_600_000)) {
+    return error(c, "You have asked a lot in a short time. Wait a few minutes.", 429);
+  }
+  let r = checks.get(checkKey(userId, chain, token, side));
+  if (!r || Date.now() - r.checkedAt > 10 * 60_000) {
+    r = (await checkIdea(userId, chain, token, side)) ?? undefined;
+    if (!r) return error(c, "This is not a token on that network.", 404);
+    remember(userId, r);
+  }
+  if (!takeDailySlot()) return error(c, "The assistant has reached today's limit. Try again tomorrow.", 503);
+  const check = r;
+  return streamSSE(c, async (s) => {
+    const abort = new AbortController();
+    s.onAbort(() => abort.abort());
+    try {
+      await ask(check, messages, (t) => s.writeSSE({ event: "text", data: JSON.stringify(t) }), abort.signal);
+      await s.writeSSE({ event: "done", data: "{}" });
+    } catch (e) {
+      if (abort.signal.aborted) return;
+      console.error("[ai]", (e as Error).message);
+      await s.writeSSE({ event: "error", data: JSON.stringify("The assistant is unavailable right now. Try again in a minute.") });
+    }
+  });
 });
 
 app.all("/api/*", (c) => error(c, "Not found.", 404));
