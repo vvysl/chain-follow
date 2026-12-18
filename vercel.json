@@ -37,6 +37,10 @@
       "destination": "https://api.chainfollow.com/app/"
     },
     {
+      "source": "/app/",
+      "destination": "https://api.chainfollow.com/app/"
+    },
+    {
       "source": "/app/:path*",
       "destination": "https://api.chainfollow.com/app/:path*"
     }
