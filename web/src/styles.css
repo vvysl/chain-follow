@@ -186,3 +186,11 @@ tbody tr:hover { background: var(--panel2); }
 .msg.user { align-self: flex-end; background: var(--panel2); border: 1px solid var(--line); }
 .msg.assistant { align-self: flex-start; background: transparent; border: 1px solid var(--line); }
 @media (max-width: 640px) { .msg { max-width: 100%; } }
+
+/* Explore: обзор рынка */
+.mood { display: flex; align-items: center; gap: 16px; }
+.moodnum { font-size: 40px; font-weight: 700; min-width: 64px; text-align: center; }
+.tablewrap.inner { margin-top: 8px; }
+table.market td, table.market th { padding: 8px 12px; white-space: nowrap; }
+table.market td.up { color: var(--green); }
+table.market td.down { color: var(--red); }

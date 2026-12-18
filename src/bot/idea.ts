@@ -453,15 +453,16 @@ async function profile(chain: Chain, token: string): Promise<Profile | null> {
 
 // Фьючерсы Hyperliquid: ставка финансирования и открытый интерес. Есть только у крупных монет.
 export type Perp = { coin: string; fundingApr: number; openInterestUsd: number; volume24hUsd: number; url: string };
-async function perp(symbol: string): Promise<Perp | null> {
-  const data = await cached("hl:ctx", 2 * 60_000, async () => {
-    const res = await fetch("https://api.hyperliquid.xyz/info", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "metaAndAssetCtxs" }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json() as Promise<unknown>;
+const hlData = () => cached("hl:ctx", 2 * 60_000, async () => {
+  const res = await fetch("https://api.hyperliquid.xyz/info", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "metaAndAssetCtxs" }),
+    signal: AbortSignal.timeout(10_000),
   });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json() as Promise<unknown>;
+});
+async function perp(symbol: string): Promise<Perp | null> {
+  const data = await hlData();
   if (!Array.isArray(data) || data.length < 2) return null;
   const universe = obj(data[0]).universe, ctxs = data[1];
   if (!Array.isArray(universe) || !Array.isArray(ctxs)) return null;
@@ -845,3 +846,75 @@ export async function checkIdea(userId: number, chainId: string, address: string
       { profile: prof, history: hist, perp: fut }),
   };
 }
+
+// ---------- обзор рынка для раздела Explore ----------
+export type FuturesRow = { coin: string; price: number; change24h: number | null; fundingApr: number; openInterestUsd: number; volume24hUsd: number; url: string };
+export type PoolRow = {
+  chain: Chain["id"]; chainName: string; token: string; symbol: string; price: number | null; change1h: number | null; change24h: number | null;
+  volume24h: number | null; liquidity: number | null; ageHours: number | null; buys24h: number | null; sells24h: number | null;
+};
+export type Overview = { mood: Mood | null; futures: FuturesRow[] | null; trending: PoolRow[] | null; fresh: PoolRow[] | null };
+
+async function futuresBoard(): Promise<FuturesRow[] | null> {
+  const data = await hlData();
+  if (!Array.isArray(data) || data.length < 2) return null;
+  const universe = obj(data[0]).universe, ctxs = data[1];
+  if (!Array.isArray(universe) || !Array.isArray(ctxs)) return null;
+  const rows: FuturesRow[] = [];
+  universe.forEach((u, i) => {
+    const name = str(obj(u).name, 20), c = obj(ctxs[i]);
+    const px = num(c.markPx), prev = num(c.prevDayPx), funding = num(c.funding), oi = num(c.openInterest), vol = num(c.dayNtlVlm);
+    if (!name || !/^[A-Za-z0-9]+$/.test(name) || px === null || funding === null || oi === null || vol === null) return;
+    rows.push({
+      coin: name, price: px, change24h: prev ? ((px - prev) / prev) * 100 : null, fundingApr: funding * 24 * 365 * 100,
+      openInterestUsd: oi * px, volume24hUsd: vol, url: `https://app.hyperliquid.xyz/trade/${name}`,
+    });
+  });
+  // Берём только те, где есть деньги: иначе наверху оказываются пустые рынки с огромными процентами.
+  return rows.filter((r) => r.volume24hUsd >= 1_000_000 && r.openInterestUsd >= 500_000);
+}
+
+function poolRows(data: unknown, chain: Chain): PoolRow[] {
+  const list = Array.isArray(obj(data).data) ? (obj(data).data as unknown[]) : [];
+  const out: PoolRow[] = [];
+  for (const raw of list) {
+    const p = obj(raw), a = obj(p.attributes);
+    const id = str(obj(obj(obj(p.relationships).base_token).data).id, 120);
+    const token = id.split("_")[1]?.toLowerCase() ?? "";
+    if (!ADDRESS.test(token)) continue;
+    const change = obj(a.price_change_percentage), vol = obj(a.volume_usd), tx = obj(obj(a.transactions).h24);
+    const created = Date.parse(str(a.pool_created_at, 40));
+    out.push({
+      chain: chain.id, chainName: chain.name, token, symbol: str(a.name, 40).split(" / ")[0]!.slice(0, 20),
+      price: num(a.base_token_price_usd), change1h: num(change.h1), change24h: num(change.h24), volume24h: num(vol.h24),
+      liquidity: num(a.reserve_in_usd), ageHours: Number.isFinite(created) ? Math.max(0, (Date.now() - created) / 3_600_000) : null,
+      buys24h: num(tx.buys), sells24h: num(tx.sells),
+    });
+  }
+  return out;
+}
+
+async function pools(kind: "trending_pools" | "new_pools"): Promise<PoolRow[] | null> {
+  // Три сети — три запроса на всю свежесть кэша: GeckoTerminal лимитирован, поэтому кэш 5 минут.
+  const parts = await Promise.all(CHAINS.map(async (chain) => {
+    try { return poolRows(await gt(`/networks/${GT_NET[chain.id]}/${kind}?page=1`, 5 * 60_000), chain); } catch { return null; }
+  }));
+  if (parts.every((p) => p === null)) return null;
+  return parts.flatMap((p) => p ?? []);
+}
+
+export async function overview(): Promise<Overview> {
+  const [m, fut, trending, fresh] = await Promise.all([
+    mood().catch(() => null), futuresBoard().catch(() => null), pools("trending_pools"), pools("new_pools"),
+  ]);
+  const byVolume = (a: PoolRow, b: PoolRow) => (b.volume24h ?? 0) - (a.volume24h ?? 0);
+  return {
+    mood: m,
+    futures: fut,
+    // Один токен может сидеть в нескольких пулах: оставляем первый.
+    trending: trending && uniqueTokens(trending.filter((r) => (r.liquidity ?? 0) >= 50_000).sort(byVolume)).slice(0, 12),
+    // Свежие пулы — самая рискованная часть рынка, поэтому берём только те, где есть хоть какие-то деньги.
+    fresh: fresh && uniqueTokens(fresh.filter((r) => (r.liquidity ?? 0) >= 10_000 && (r.volume24h ?? 0) >= 5_000).sort((a, b) => (a.ageHours ?? 1e9) - (b.ageHours ?? 1e9))).slice(0, 12),
+  };
+}
+const uniqueTokens = (rows: PoolRow[]) => rows.filter((r, i) => rows.findIndex((x) => x.chain === r.chain && x.token === r.token) === i);

@@ -12,7 +12,7 @@ import { cleanupVisitors, createVisitor, deleteVisitor, renewSession, sessionUse
 import {
   ADDRESS, addWallet, explore, feedFor, getUser, syncCurated, lookupToken, removeWallet, renameWallet, walletsOf, walletsWithStats,
 } from "../bot/service.js";
-import { checkIdea, POPULAR, searchTokens, type IdeaCheck, type Side } from "../bot/idea.js";
+import { checkIdea, overview, POPULAR, searchTokens, type IdeaCheck, type Side } from "../bot/idea.js";
 import { aiBusy, aiConfig, ask, takeDailySlot, type ChatMessage } from "./assistant.js";
 import { tg } from "../bot/telegram.js";
 import { webConfig } from "./config.js";
@@ -155,6 +155,7 @@ app.delete("/api/wallets/:address", (c) => {
   return r.ok ? json(c, r) : error(c, r.error, 404);
 });
 
+app.get("/api/market", async (c) => json(c, await overview()));
 app.get("/api/explore", (c) => json(c, { wallets: explore(c.get("userId")) }));
 
 app.get("/api/feed", (c) => {

@@ -121,3 +121,13 @@ export async function askAssistant(body: { chain: string; token: string; side: S
     }
   }
 }
+
+export type FuturesRow = { coin: string; price: number; change24h: number | null; fundingApr: number; openInterestUsd: number; volume24hUsd: number; url: string };
+export type PoolRow = {
+  chain: string; chainName: string; token: string; symbol: string; price: number | null; change1h: number | null; change24h: number | null;
+  volume24h: number | null; liquidity: number | null; ageHours: number | null; buys24h: number | null; sells24h: number | null;
+};
+export type Overview = {
+  mood: { value: number; label: string; weekAgo: number | null } | null;
+  futures: FuturesRow[] | null; trending: PoolRow[] | null; fresh: PoolRow[] | null;
+};
